@@ -21,8 +21,8 @@ def test_no_route_predicate_matches_outage_family():
         "https://example.de/careers",
         "Page.goto: net::ERR_INTERNET_DISCONNECTED", offline=True)
     assert is_no_route_failure(msg)
-    assert is_no_route_failure("net::ERR_NAME_NOT_RESOLVED")
-    assert is_no_route_failure("", "seed attempt 1: ERR_CONNECTION_TIMED_OUT")
+    assert is_no_route_failure("net::ERR_NETWORK_CHANGED")
+    assert is_no_route_failure("", "seed attempt 1: ERR_INTERNET_FAILED")
 
 
 def test_no_route_predicate_never_matches_portal_walls():

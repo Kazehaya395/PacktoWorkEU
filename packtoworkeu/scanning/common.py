@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import ssl
 import threading
 import time
@@ -156,9 +157,20 @@ def recommended_workers(kind: str = "browser", requested: int | None = None) -> 
     avail_gib = max(ram_avail, _MIN_USABLE_RAM) / gib
 
     if is_strict_low_spec(cpu, ram_total, ram_avail):
-        very_tight = (cpu <= 2) or (total_gib <= 5.0) or (raw_avail_gib < 2.0)
+        ram_starved = (total_gib <= 5.0) or (raw_avail_gib < 2.0)
+        very_tight = (cpu <= 2) or ram_starved
         if kind == "http":
-            n = 3 if very_tight else (10 if turbo else 8)
+            if ram_starved:
+                n = 3
+            elif cpu <= 2:
+                # Dual-core hosts vary widely (older laptops vs newer 2-vCPU
+                # systems with 8-16+ GB RAM). Keep browser=1 and company=2 for
+                # desktop headroom, while scaling I/O-bound HTTP sockets gently
+                # with available RAM so slow APIs do not stall in a 3-slot queue.
+                cap_2cpu = 8 if turbo else 6
+                n = max(4, min(cap_2cpu, int(raw_avail_gib * 1.5)))
+            else:
+                n = 10 if turbo else 8
         elif kind == "company":
             n = 2 if very_tight else (5 if turbo else 4)
         else:  # browser
@@ -399,8 +411,46 @@ def contradicted_zero(diagnostics):
     return bool(re.search(r'\bstated (?:job )?total\s+[1-9][\d,]*\s+exceeds\s+(?:harvested\s+)?0\b',text,re.I))
 
 
+_COMPLETION_DETAIL_PREFIX_RE = re.compile(
+    r'(?i)^(?:\[?detail\]?|jd enrichment|enrichment activity|detail activity|verification snapshot:)')
+_COMPLETION_ZERO_ERROR_RE = re.compile(
+    r'(?i)JSONDecodeError|(?:API|provider)[^|]*(?:invalid JSON|malformed response|failed to decode)|'
+    r'listing incomplete:|listing[^|]*time budget[^|]*exhausted')
+_COMPLETION_INCOMPLETE_RE = re.compile(
+    r'(?i)(?:blocked access:|blocked by bot protection:|challenge page served instead of|'
+    r'JD coverage incomplete:|listing completeness unverified|listing incomplete:|'
+    r'page\s+cap[^|]*reached|(?:dom|listing|row)\s+cap[^|]*(?:reached|more)|'
+    r'pagination\s+(?:stopped|cap|incomplete)|\bboard has more pages\b|'
+    r'\bpages? of repeats\b|no new listings on \d+ consecutive pages|'
+    r're-served the same listing|listing[^|]*time budget[^|]*exhausted)')
+
+
+def completion_warning_marker(piece):
+    """Compact status-critical marker from a diagnostic piece, or ``""``.
+
+    Used by the bounded diagnostics writer to retain the reason that made a
+    target partial/error when its verbose technical notes are truncated.
+    Detail-only warnings are excluded exactly as they are in
+    ``completion_status``.
+    """
+    text = str(piece or "").strip()
+    if not text or _COMPLETION_DETAIL_PREFIX_RE.search(text):
+        return ""
+    match = _COMPLETION_INCOMPLETE_RE.search(text) or _COMPLETION_ZERO_ERROR_RE.search(text)
+    if not match:
+        return ""
+    marker = match.group(0)
+    if len(marker) <= 180:
+        return marker
+    folded = marker.casefold()
+    if "time budget" in folded and "exhausted" in folded:
+        return "listing time budget exhausted"
+    if "cap" in folded and ("reached" in folded or "more" in folded):
+        return "listing cap reached"
+    return marker[:180]
+
+
 def completion_status(found: int,error: str = '',diagnostics=()) -> str:
-    import re
     if str(error or '').startswith('ScanCancelled:'):
         return 'cancelled'
     if error:
@@ -409,7 +459,7 @@ def completion_status(found: int,error: str = '',diagnostics=()) -> str:
         text=' | '.join([diagnostics] if isinstance(diagnostics,str) else map(str,diagnostics or []))
         if contradicted_zero(text):
             return 'unverified_empty'
-        if re.search(r'(?i)JSONDecodeError|(?:API|provider)[^|]*(?:invalid JSON|malformed response|failed to decode)|listing incomplete:|listing[^|]*time budget[^|]*exhausted',text):
+        if _COMPLETION_ZERO_ERROR_RE.search(text):
             return 'error'
         # Fix F-S (2026-11-19): "empty" requires POSITIVE proof (the
         # page stated zero vacancies, or a provider total of 0). A
@@ -426,15 +476,14 @@ def completion_status(found: int,error: str = '',diagnostics=()) -> str:
             return 'unverified_empty'
         # Absence of rows is not positive evidence of an empty source.
         return 'unverified_empty'
-    pieces = [diagnostics] if isinstance(diagnostics,str) else list(diagnostics or [])
-    listing = ' | '.join(str(piece) for piece in pieces if not re.search(
-        r'(?i)^(?:\[?detail\]?|jd enrichment|enrichment activity|detail activity|verification snapshot:)',str(piece)))
-    incomplete = re.search(
-        r'(?i)(?:blocked access:|blocked by bot protection:|challenge page served instead of|JD coverage incomplete:|listing completeness unverified|listing incomplete:|page\s+cap[^|]*reached|(?:dom|listing|row)\s+cap[^|]*(?:reached|more)|'
-        r'pagination\s+(?:stopped|cap|incomplete)|\bboard has more pages\b|'
-        r'\bpages? of repeats\b|no new listings on \d+ consecutive pages|'
-        r're-served the same listing|listing[^|]*time budget[^|]*exhausted)',listing)
-    return 'partial' if incomplete else 'ok'
+    raw_pieces = [diagnostics] if isinstance(diagnostics,str) else list(diagnostics or [])
+    # Reconciled scan logs contain several diagnostic messages in one string.
+    # Filter individual messages, never the entire record because it starts
+    # with a detail-fallback note (which could hide later coverage failures).
+    pieces = [part.strip() for piece in raw_pieces for part in str(piece).split(' | ')]
+    listing = ' | '.join(str(piece) for piece in pieces
+                          if not _COMPLETION_DETAIL_PREFIX_RE.search(str(piece)))
+    return 'partial' if _COMPLETION_INCOMPLETE_RE.search(listing) else 'ok'
 
 
 def reconcile_scan_artifacts(scan_log_csv,main_csv,quarantine_csv,run_id='',merge_info=None):

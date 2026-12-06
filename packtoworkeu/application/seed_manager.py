@@ -118,6 +118,10 @@ def _row_key(row: dict) -> tuple:
 # applied over it once (see _sync_to_revision). Rows you added yourself,
 # whose names are not in the bundled seed, are kept.
 SEED_REVISION = "2026-10-19-r4"
+# Curated one-row fixes are tracked separately from wholesale seed revisions.
+# Bumping this re-runs exact-value repairs for existing user copies without
+# replacing their other bundled rows or overwriting intentional edits.
+SEED_REPAIR_REVISION = "2026-11-30-r1"
 
 
 def _sync_to_revision(log_fn=print) -> dict:
@@ -210,7 +214,7 @@ def merge_bundled_seeds(log_fn=print) -> dict:
     ensure_user_seeds()
     merge_marker = SEEDS_DIR / ".seed_merged_revision"
     def _seed_stamp() -> str:
-        parts = [SEED_REVISION]
+        parts = [SEED_REVISION, SEED_REPAIR_REVISION]
         for p in (bundled_ats_path(), bundled_career_path(), user_ats_path(), user_career_path()):
             st = p.stat()
             parts.append(f"{st.st_mtime_ns}:{st.st_size}")
@@ -293,6 +297,17 @@ def merge_bundled_seeds(log_fn=print) -> dict:
 # still protected, because the user edits ``target_country``, which is exactly
 # what the match tests.
 _SEED_REPAIRS = {
+    # Choco's own careers page now links to this HiBob portal. The old Ashby
+    # seed returns 404; use the existing generic browser-DOM path rather than
+    # guessing at an undocumented/authenticated HiBob API. Only migrate a row
+    # that still has the exact shipped Ashby provider and slug.
+    ("ats", "Choco", "https://jobs.ashbyhq.com/choco?utm_source"): [
+        ({"provider": "ashby", "board_slug": "Choco"},
+         {"careers_url": "https://choco.careers.hibob.com/",
+          "provider": "auto",
+          "notes": "Official Choco careers destination is the HiBob portal; "
+                   "use generic browser DOM fallback (no authenticated HiBob API adapter)"}),
+    ],
     # FIX P0-58: this table used to walk A2G Technologies
     # Netherlands -> India -> Global on EVERY startup, and both transitions
     # fired in the same pass, so the seed value could not be set at all:
@@ -354,16 +369,20 @@ def _apply_repairs_to_rows(label: str, rows: list, log_fn=print) -> int:
                     row.update(new)
                     n += 1
                     try:
-                        # FIX P0-58: report scope_policy too. The old line
-                        # showed only the country, so a repair that also
-                        # rewrote the policy looked like it had done less
-                        # than it had.
-                        _extra = ""
-                        if new.get("scope_policy"):
-                            _extra = f", scope_policy={new['scope_policy']}"
-                        log_fn(f"Seed repair: {name} ({label}) retargeted "
-                               f"{old.get('target_country')} -> "
-                               f"{new.get('target_country')}{_extra}")
+                        if "target_country" in new:
+                            # FIX P0-58: report scope_policy too. The old line
+                            # showed only the country, so a repair that also
+                            # rewrote the policy looked like it had done less.
+                            _extra = ""
+                            if new.get("scope_policy"):
+                                _extra = f", scope_policy={new['scope_policy']}"
+                            log_fn(f"Seed repair: {name} ({label}) retargeted "
+                                   f"{old.get('target_country')} -> "
+                                   f"{new.get('target_country')}{_extra}")
+                        else:
+                            _fields = ", ".join(new)
+                            log_fn(f"Seed repair: {name} ({label}) updated "
+                                   f"fields: {_fields}")
                     except Exception:
                         pass
     return n
@@ -384,11 +403,12 @@ def read_seed_rows(path: Path) -> dict:
     # Comment lines are kept VERBATIM (including the trailing comma padding
     # the CSV writer gave them) so that read -> write reproduces the file
     # byte for byte. The seed is a file the user keeps format-stable.
-    raw_comments = [
-        ln.rstrip("\r\n")
-        for ln in path.open(encoding="utf-8-sig", newline="").read().splitlines()
-        if ln.lstrip().startswith("#")
-    ]
+    with path.open(encoding="utf-8-sig", newline="") as _cfh:
+        raw_comments = [
+            ln.rstrip("\r\n")
+            for ln in _cfh.read().splitlines()
+            if ln.lstrip().startswith("#")
+        ]
     with path.open(encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         headers = [(h or "").strip() for h in (reader.fieldnames or [])]
@@ -483,6 +503,8 @@ def validate_file(path: Path) -> Tuple[bool, List[str]]:
     problems: List[str] = []
     seen: set = set()
     for idx, row in enumerate(data["rows"], start=2):
+        if is_comment_row(row):
+            continue
         for msg in validate_row(row):
             problems.append(f"line {idx}: {msg}")
         key = ((row.get("name") or "").casefold(),
@@ -523,13 +545,18 @@ def auto_detect_provider(url: str) -> str:
     """Best-effort provider detection from a careers URL.
 
     Uses the ATS hostname/path fingerprinting rules from
-    ``core/ats_detection``.  Falls back to ``official_careers`` when no known
-    signature matches (conservative: the career crawler can still scan it).
+    ``core/ats_detection``.  Maps aliases and unsupported ATS names into
+    ``SUPPORTED_ATS_TYPES`` so detected values always pass ``validate_row()``.
     """
     from packtoworkeu.core.ats_detection import detect_ats_from_links
 
     try:
         detected, _token = detect_ats_from_links([url])
-        return detected or "official_careers"
+        if not detected:
+            return "official_careers"
+        mapped = {"oraclehcm": "oracle"}.get(detected, detected)
+        if mapped in SUPPORTED_ATS_TYPES:
+            return mapped
+        return "auto"
     except Exception:
         return "official_careers"

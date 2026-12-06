@@ -705,6 +705,52 @@ def _is_save_action_url(url: str) -> bool:
     ))
 
 
+def _anchor_in_chrome_landmark(el) -> bool:
+    """True when a live browser anchor sits inside site nav/header/footer chrome or is hidden.
+
+    Fails open (returns False) on non-live / stubbed elements in offline unit tests.
+    """
+    ev = getattr(el, "evaluate", None)
+    if not callable(ev):
+        return False
+    try:
+        return bool(ev(
+            """node => {
+                if (!node || typeof node.closest !== 'function') return false;
+                if (node.closest('nav, footer, aside, [role="banner"], [role="navigation"], [role="contentinfo"]')) {
+                    return true;
+                }
+                const hdr = node.closest('header');
+                if (hdr && !hdr.closest('main, article, section')) {
+                    return true;
+                }
+                if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                    for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+                        const st = window.getComputedStyle(n);
+                        if (st && (st.display === 'none' || (n === node && (st.visibility === 'hidden' || st.visibility === 'collapse')) || Number(st.opacity) === 0)) {
+                            return true;
+                        }
+                    }
+                }
+                if (typeof node.getClientRects === 'function') {
+                    const rects = Array.from(node.getClientRects());
+                    const hasBox = rects.some(r => r.width > 1 && r.height > 1);
+                    if (!hasBox && typeof node.querySelectorAll === 'function') {
+                        const desc = Array.from(node.querySelectorAll('*')).slice(0, 16);
+                        const descVisible = desc.some(c => {
+                            const cr = Array.from(c.getClientRects());
+                            return cr.some(r => r.width > 1 && r.height > 1);
+                        });
+                        if (!descVisible) return true;
+                    }
+                }
+                return false;
+            }"""
+        ))
+    except Exception:
+        return False
+
+
 def _harvest_utility_url(url):
     """Use the same strong-requisition precedence as the rendered census."""
     if administrative_action(url):return True
@@ -1888,6 +1934,13 @@ def run_assisted_ingestion(url: str, seed_name: str, conn, max_pages: int = 500,
                             _census_links, _census_meta = [], {}
                         _census_ids = {posting_identity(str(a.get('url') or ''))
                                        for a in _census_links if isinstance(a, dict)}
+                        _census_excluded_ids = {
+                            posting_identity(str(e.get('url') or ''))
+                            for e in (_census_meta.get('census_excluded') or ())
+                            if isinstance(e, dict)
+                            and e.get('stage') in ('not_visible', 'secondary_context')
+                            and e.get('url')
+                        } - _census_ids
                         # C19: carry only links the rendered page actually
                         # admitted, never infer another posting from a host or
                         # an English-only detail-path selector.
@@ -1897,7 +1950,7 @@ def run_assisted_ingestion(url: str, seed_name: str, conn, max_pages: int = 500,
                                 'facet_or_cta_title': 0, 'no_title': 0, 'not_a_posting': 0,
                                 'duplicate': 0, 'not_census_no_path_token': 0,
                                 'no_detail_anchor': 0, 'no_href': 0, 'chrome_or_self_link': 0,
-                                'card_error': 0}
+                                'chrome_landmark': 0, 'card_error': 0}
 
                         def _census_note(accepted):
                             _tally = ', '.join('%s=%d' % (k, v)
@@ -1960,6 +2013,14 @@ def run_assisted_ingestion(url: str, seed_name: str, conn, max_pages: int = 500,
                                     # Disqualify non-job portal links before recording page_seen_raw
                                     if _harvest_utility_url(full_url):
                                         _rej['blocklist'] += 1
+                                        continue
+
+                                    # Do not resurrect hidden dropdown or header/nav/footer chrome links
+                                    # that the live render census already excluded.
+                                    if (posting_identity(full_url) in _census_excluded_ids
+                                            or posting_identity(norm_url) in _census_excluded_ids
+                                            or _anchor_in_chrome_landmark(a_tag)):
+                                        _rej['chrome_landmark'] += 1
                                         continue
 
                                     # Only skip URLs this very page has already
@@ -2037,6 +2098,14 @@ def run_assisted_ingestion(url: str, seed_name: str, conn, max_pages: int = 500,
                                     continue
                                 if _harvest_utility_url(full_url):
                                     _rej['blocklist'] += 1
+                                    continue
+
+                                # Do not resurrect hidden dropdown or header/nav/footer chrome links
+                                # that the live render census already excluded.
+                                if (posting_identity(full_url) in _census_excluded_ids
+                                        or posting_identity(norm_url) in _census_excluded_ids
+                                        or _anchor_in_chrome_landmark(a)):
+                                    _rej['chrome_landmark'] += 1
                                     continue
 
                                 # The card strategy may already have admitted
@@ -3260,19 +3329,41 @@ def is_web_url(url: str | None) -> bool:
 # prefix is what queued 20 portals for a run that had already kept 3,478 of
 # their jobs (issue 2026-10-28, run 20261027T231035).
 def _is_block_message(message: str, jobs_found=None) -> bool:
-    """Admit explicit listing evidence, never infer a challenge from zero yield."""
-    for segment in str(message or '').casefold().split('|'):
+    """Admit explicit confirmed listing walls, never infer from zero yield or bare 403/429."""
+    text_low = str(message or '').casefold()
+    if 'verification cleared' in text_low:
+        return False
+    for segment in text_low.split('|'):
+        seg_stripped = segment.strip()
+        # Raw per-probe response-evidence history (e.g. a superseded static HTTP
+        # probe before browser fallback succeeded) is not a final listing verdict.
+        if seg_stripped.startswith('response evidence:') or seg_stripped.startswith('verification snapshot:'):
+            continue
         # A detail summary can contain legacy listing wording within its reasons.
-        listing = segment.partition('blocked access:')[0]
-        for part in listing.split(';'):
-            if any(x in part for x in ('not confirmed', 'no verification challenge observed')):
-                continue
-            if '(interactive action requested)' not in part:
-                continue
-            if ('blocked by bot protection:' in part or
-                    'challenge page served instead of the job list' in part or
-                    'human-verification challenge' in part):
-                return True
+        # Only inspect `blocked access:` tails when the listing itself saved 0 rows
+        # and the blocked response is explicitly a listing wall (not a /job/ detail URL).
+        head, sep, tail = segment.partition('blocked access:')
+        candidates = [head]
+        if sep and jobs_found == 0 and 'instead of the job list' in tail and '/job/' not in tail:
+            candidates.append(tail)
+        for chunk in candidates:
+            chunk_unresolved = 'verification unresolved' in chunk
+            chunk_auto_pending = 'automatic verification pending' in chunk
+            for part in chunk.split(';'):
+                if any(x in part for x in ('not confirmed', 'no verification challenge observed')):
+                    continue
+                has_action = '(interactive action requested)' in part
+                if chunk_auto_pending and not chunk_unresolved and not has_action:
+                    continue
+                is_wall_marker = (
+                    'blocked by bot protection:' in part
+                    or 'challenge page served instead of the job list' in part
+                    or 'human-verification challenge' in part
+                )
+                if not is_wall_marker:
+                    continue
+                if has_action or chunk_unresolved or is_confirmed_wall(part):
+                    return True
     return False
 
 
@@ -3280,10 +3371,15 @@ def _detail_summary_is_wall(text) -> bool:
     """A count, refusal or follow-up diagnostic is not positive wall evidence."""
     match = re.search(r'blocked access:\s*[1-9]\d*\s+unresolved response\(s\)\s*;([^|]*)',
                       str(text or ''), re.I)
-    return bool(match and any(
-        '(interactive action requested)' in part.casefold() and
-        'challenge page served instead of' in part.casefold() and is_confirmed_wall(part)
-        for part in match[1].split(';')))
+    if not match:
+        return False
+    tail = match[1]
+    auto_pending = 'automatic verification pending' in tail.casefold()
+    return any(
+        'challenge page served instead of' in part.casefold()
+        and is_confirmed_wall(part)
+        and ('(interactive action requested)' in part.casefold() or not auto_pending)
+        for part in tail.split(';'))
 
 
 def _queue_evidence_note(combined):

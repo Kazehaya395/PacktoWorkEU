@@ -1689,3 +1689,12 @@ _ROLE_SKILLS_IT = {
 }
 LANGUAGES['it'].update(_ROLE_SKILLS_IT)
 LANGUAGES['en'].update({k:k for k in _ROLE_SKILLS_IT})
+
+_SCAN_PROCESS_IT = {
+    'Scan running': 'Scansione in corso',
+    'Force-stop the running scan now? Already committed jobs are kept. Unfinished work can be resumed.': 'Arrestare subito il processo di scansione? Gli annunci già salvati vengono conservati. Le attività non terminate potranno essere riprese.',
+    'Stop the scan and close now? Already committed jobs are kept. Unfinished work can be resumed.': 'Arrestare la scansione e chiudere subito? Gli annunci già salvati vengono conservati. Le attività non terminate potranno essere riprese.',
+    'Force-stop the scan worker now. Already committed jobs are kept; unfinished work can be resumed after stopping or restarting the app.': 'Arresta subito il processo di scansione. Gli annunci già salvati vengono conservati; le attività non terminate potranno essere riprese anche dopo il riavvio dell’app.',
+}
+LANGUAGES['it'].update(_SCAN_PROCESS_IT)
+LANGUAGES['en'].update({k:k for k in _SCAN_PROCESS_IT})

@@ -7,6 +7,9 @@ ROOT = Path(SPECPATH).resolve()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from build_hooks.runtime_contract import generate
+RUNTIME_MANIFEST = generate(ROOT)
+
 PKG_DIR = ROOT / 'packtoworkeu'
 _CODE_SUFFIXES = {'.py', '.pyc', '.pyo', '.pyd', '.so'}
 

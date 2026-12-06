@@ -120,8 +120,11 @@ Supporting modules, relative to `packtoworkeu/`:
 
 ## Collection architecture
 
-`application/scan_coordinator.py` manages worker lifetimes and cooperative
-pause/stop requests. `application/scan_scope.py` records selected source rows,
+`application/scan_coordinator.py` manages an owned spawned scan process and an
+IPC progress receiver. Pause/resume use shared events; Stop terminates the owned
+process tree without waiting for blocked network calls or executor shutdown.
+`application/scan_process.py` owns process isolation, IPC and interrupted-run status.
+Already committed SQLite data and immutable scope plans remain available for Resume. `application/scan_scope.py` records selected source rows,
 method and refresh options. `scanning/pipeline.py` orchestrates ATS and Career
 phases and imports exported results into SQLite.
 
@@ -136,6 +139,12 @@ terminal state; repeated page links and interrupted traversal are incomplete.
 A missing posting in a partial listing does not establish expiration.
 
 ### Descriptions and persistence
+
+`scanning/career/published_detail.py` reads supported publisher state (Inertia,
+Next.js rich text), explicitly embedded Greenhouse boards and verified provider
+redirects. Provider IDs and the actual detail route must agree. Oracle vanity
+sites resolve their public API origin from the page's published base element.
+No board tenant is inferred from an employer name.
 
 `scanning/career/primary_capture.py` extracts identity-bound primary descriptions.
 JobPosting metadata and supported semantic containers must belong to the requested
@@ -180,10 +189,14 @@ download requires user consent; browser binaries are not bundled.
 `core/assisted_control.py` carries attention and cancellation commands.
 Browser/database work belongs to the worker thread, not GUI callbacks.
 
-Human-verification steps are user-controlled. An unresolved access gate leaves
-the posting resumable and its unread description Unknown. Other eligible hosts
-can continue. Opening a site externally does not transfer browser clearance.
-Maintain exact portal and posting scope in saved checkpoints.
+Human-verification steps are user-controlled. Cloudflare and similar challenges
+are not automatically solved or bypassed. A confirmed interstitial records an
+access limitation, not an empty board; a bare HTTP 403/429 is not sufficient to
+call it a confirmed Cloudflare challenge. An unresolved gate leaves the posting
+resumable and its unread description Unknown. Other eligible hosts can continue.
+Opening a site externally does not transfer browser clearance. `unverified_empty`
+is not evidence that a portal has no vacancies. Maintain exact portal and posting
+scope in saved checkpoints.
 
 ## Evidence, geography and Insights
 
@@ -241,3 +254,74 @@ scan output, personal browser profiles or browser binaries in the distribution.
 `services/data_ownership.py` tracks application-owned files for explicit removal.
 Uninstall and cleanup operations must respect custom paths and unrelated files.
 Back up user data before maintenance or replacement of an installed application.
+
+## Runtime integrity during packaging
+
+`build_hooks/runtime_contract.py` generates `data/runtime_modules.json` from the
+current source tree. It records first-party source hashes and scanner import
+contracts, including imports inside detail-reading functions. The shared
+PyInstaller specification regenerates this resource and collects local modules.
+
+All native builders run the source integrity check before freezing. The packaged
+`--self-check` also runs an isolated `--self-check-runtime` child process, so
+missing scanner modules or exported symbols stop payload validation. Source files
+present alongside the package must match the generated manifest. Import checks
+use temporary app-data paths and make no portal requests. Optional browser
+validation remains separate and uses the explicitly selected browser.
+
+After editing first-party source, regenerate the manifest before running the
+standalone integrity command:
+
+```sh
+python build_hooks/runtime_contract.py
+python -m packtoworkeu.main --self-check-runtime
+```
+
+Build from one complete source directory. Do not merge individual runtime files
+into a previously frozen application; replace the complete generated payload or
+install the newly built native package. User databases and customized seeds are
+stored separately and do not need to be removed.
+
+## ATS listing reconciliation
+
+Workday pagination advances offsets by raw page size while counting distinct
+posting paths. Duplicate paths are read once. Searches at the publisher's
+2,000-result boundary are probed for additional identities; an empty page or
+a verified out-of-range wrap after census reconciliation supplies a terminal
+boundary. Early repeated pages, missing counts, interrupted requests and page
+limits cannot produce a complete result. Already collected pages are retained
+after a transport interruption. `PACKTOWORKEU_WORKDAY_MAX_PAGES` bounds listing
+traversal (default 2,000 pages); description budgets remain separate.
+
+Completion classification splits combined diagnostic records into individual
+messages before filtering activity notes. Missing description coverage therefore
+remains visible even when preceded by a successful or failed fallback message.
+
+Provider compatibility rules must not cross employer identities. Known mismatched
+name/tenant configurations are rejected before adapter collection, without
+rewriting configured URLs. An abbreviated provider title can be expanded only
+when the provider description explicitly states the corresponding occupation;
+the original title remains in `Raw Job Title`.
+
+By default, country metadata does not discard other countries' postings.
+`PACKTOWORKEU_SCOPE_FILTER=1` opts into restrictive country filtering; an
+`unfiltered` scope label describes the default policy, not a verified country match.
+
+## Scan process lifecycle
+
+The GUI does not execute scanner or browser code in its own process. The scan
+subprocess owns browser/driver descendants. Progress and final summaries cross a
+one-way pipe; writes are serialized. Unexpected pipe closure becomes an explicit
+interrupted/error outcome rather than a permanently running UI. Force-stop uses
+the owned POSIX process group or Windows process-tree termination, never unrelated
+browser processes. Committed SQLite transactions survive; unwritten in-memory
+results are not promised after force-stop. Pause and force-stop are distinct actions.
+
+Host-specific DNS failures and connection timeouts do not establish machine-wide
+offline status. Explicit connectivity failures can enter a bounded recovery wait
+(default 30 seconds, maximum 120 seconds via `PACKTOWORKEU_ROUTE_WAIT_SEC`).
+Recovery does not perform unbounded hostname-resolution calls.
+
+`--self-check-scan-control` validates subprocess startup, pause/resume, forced stop,
+descendant termination and preservation of a committed row using temporary data.
+The native payload self-check runs this validation in a separate process.

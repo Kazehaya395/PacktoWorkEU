@@ -20,12 +20,35 @@ import socket
 import threading  # FIX P42: module-level, the title-rescue budget needs a lock
 import collections
 import unicodedata
+import http.client
+import urllib.error
 import urllib.parse
 import urllib.request
 import json
-from urllib.parse import urljoin, urlparse, parse_qs, parse_qsl, urlencode, urlunparse
+from urllib.parse import urljoin, urlparse, parse_qs, parse_qsl, urlencode, urlunparse, urlsplit, urlunsplit, quote
 from html import escape, unescape  # FIX P0-30: JD HTML -> plain text
 from html.parser import HTMLParser
+
+
+def _ascii_request_url(url: str) -> str:
+    """Percent-encode non-ASCII characters (IRI -> URI) for urllib/http.client.
+    ASCII URLs are returned unchanged; existing %XX escapes are preserved.
+    """
+    if not url or url.isascii():
+        return url
+    parts = urlsplit(url)
+    netloc = parts.netloc
+    if netloc and not netloc.isascii():
+        try:
+            host = parts.hostname or ""
+            ascii_host = host.encode("idna").decode("ascii")
+            netloc = netloc.replace(host, ascii_host, 1)
+        except Exception:
+            pass
+    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    query = quote(parts.query, safe="/?:@!$&'()*+,;=-._~%")
+    fragment = quote(parts.fragment, safe="/?:@!$&'()*+,;=-._~%")
+    return urlunsplit((parts.scheme, netloc, path, query, fragment))
 try:
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
     from packtoworkeu.services.browser_policy import managed_playwright as sync_playwright
@@ -808,7 +831,19 @@ class ProductionScannerConfig:
         # 2026-10-19 (round 10c, LOOP "Photographer" is a real Senior Photographer
         # posting, rejected as taxonomy because no role word matched its slug).
         r"photographer|videographer|cameraman|illustrator|copywriter|translator|"
-        r"journalist|producer|editor"
+        r"journalist|producer|editor|"
+        # 2026-11-30: hospitality, culinary, facilities, and warehouse/ops role nouns
+        # so titles like "Spa Therapist", "Front Desk Supervisor", "Carpenter",
+        # "Porter", "Receiving Clerk", "Line haul Supervisor", "Bartender",
+        # "Housekeeper", "Attendant", "Valet", "Cook", "Baker", "Butcher" are
+        # never misclassified as locations by town-name collisions ("Spa"->BE,
+        # "Line"->CZ, "Porter"->US, "Carpenter"->US, "Front"->IT).
+        r"supervisor|therapist|clerk|attendant|housekeeper|housekeeping|steward|"
+        r"bartender|server|hostess|host|concierge|bellman|bellhop|porter|valet|"
+        r"doorman|carpenter|plumber|electrician|painter|handyman|janitor|cleaner|"
+        r"custodian|lifeguard|cook|baker|butcher|sommelier|maitre|trainer|coach|"
+        r"dispatcher|handler|loader|packer|inspector|auditor|buyer|merchandiser|"
+        r"stylist|esthetician|beautician|masseuse|masseur|guard|patrol|bouncer"
         r")\b",
         re.IGNORECASE,
     )
@@ -1739,12 +1774,16 @@ _SCRIPT_STYLE_NAV_RE = re.compile(
 # "consent" containers) sit in <body> and the body-text fallback read them as the
 # JD. Nexthink's careers page put "...your browser..." cookie copy into the
 # description. The stripper removes such an element and its matching close tag.
+_CONSENT_HINT_RE = re.compile(
+    r"(?i)(?:onetrust|ot-sdk|ot-pc|ot-floating|cookie|consent|cybot|gdpr|privacy-banner)")
 _CONSENT_OPEN_RE = re.compile(
     r"""(?is)<(div|section|aside|dialog|ul|ol|p|span|form)\b[^>]*"""
     r"""\b(?:id|class)=["'][^"']*(?:onetrust|ot-sdk|ot-pc|ot-floating|cookie|"""
     r"""consent|cybot|gdpr|privacy-banner)[^"']*["'][^>]*>""")
 def _strip_consent_blocks(html):
     """Remove consent-banner elements (with their subtrees) from raw HTML."""
+    if not html or not _CONSENT_HINT_RE.search(html):
+        return html
     out = []
     pos = 0
     while True:
@@ -1764,6 +1803,34 @@ def _strip_consent_blocks(html):
                 break
         pos = end
     return "".join(out)
+_SEMANTIC_JOB_CONTAINER_OPEN_RE = re.compile(
+    r"""(?is)<(div|section|article)\b[^>]*\b(?:id|class|data-testid)=["'][^"']*"""
+    r"""(?:job[-_]?desc|jobdescription|job[-_]?details?|job[-_]?content|"""
+    r"""vacancy[-_]?desc|posting[-_]?content)[^"']*["'][^>]*>""")
+def _extract_semantic_job_containers(html):
+    """Extract concatenated text from explicit semantic job-detail/description containers."""
+    if not html:
+        return ""
+    parts = []
+    pos = 0
+    for _ in range(8):
+        m = _SEMANTIC_JOB_CONTAINER_OPEN_RE.search(html, pos)
+        if not m:
+            break
+        tag = m.group(1).lower()
+        depth = 1
+        scan = re.compile(rf"(?is)<(/?){tag}\b[^>]*>")
+        end = len(html)
+        for t in scan.finditer(html, m.end()):
+            depth += -1 if t.group(1) else 1
+            if depth == 0:
+                end = t.end()
+                break
+        chunk = normalize_jd_text(html[m.end():end])
+        if chunk and chunk not in parts:
+            parts.append(chunk)
+        pos = end
+    return "\n\n".join(parts)
 _CONTENT_CONTAINER_RES = (
     re.compile(r"(?is)<main\b[^>]*>(.*?)</main>"),
     re.compile(r"(?is)<article\b[^>]*>(.*?)</article>"),
@@ -2121,11 +2188,15 @@ def _exp_scan_numbers(text):
             months = bool(re.fullmatch(_EXP_MONTH_UNIT, u, re.I))
             # Word boundaries are mandatory: an unanchored "[üu]ber" matched
             # inside "K-uber-netes" and turned "6 months" into "6+ months".
-            plus = bool(re.search(
-                r"\+|\b(?:plus|at least|minimum|min\.|mindestens|almeno|"
+            # Match "+" only inside the duration token itself (e.g. "5+ years"),
+            # and scope word modifiers to the local +/-45-char window so an
+            # unrelated "C++" or "500+ stores" elsewhere in the sentence never
+            # fabricates a "+" on an exact duration.
+            plus = ("+" in m.group(0)) or bool(re.search(
+                r"\b(?:plus|at least|minimum|min\.|mindestens|almeno|"
                 r"minimaal|au moins|al menos|over|more than|[üu]ber|oltre|"
                 r"upwards of|no less than|m[ií]nimo|minimo de|mindest|"
-                r"ten minste|minstens)\b", sent, re.I))
+                r"ten minste|minstens)\b", win, re.I))
             if hi is not None and hi < lo:
                 hi = None
             lo_y = lo / 12.0 if months else float(lo)
@@ -2270,6 +2341,51 @@ def apply_experience_to_record(rec, jd_text="", card_context="", title="",
 # a board with 1-4 visible links is far more likely to be a JS shell that
 # happens to expose a couple of static links than a genuinely tiny board.
 _STATIC_MIN_JOBS = 5
+
+# Empty is a positive claim, not the absence of cards. Match only a short,
+# standalone empty-state message captured from a semantic/empty-state element;
+# never search arbitrary body prose for a substring such as "no jobs".
+_EMPTY_STATE_TEXT_PATTERNS = tuple(re.compile(pattern, re.I) for pattern in (
+    r"(?:(?:there (?:are|were)(?: currently)?|we(?: currently)? have|currently(?: there are)?)\s+)?"
+    r"no\s+(?:jobs?|vacancies|open(?:\s+positions?)?|positions?|openings?|results?)"
+    r"(?:\s+(?:currently\s+)?(?:available|open|found|at the moment|right now))?"
+    r"(?:\s+(?:for your|for this) search)?[.!?]*",
+    r"0\s+(?:jobs?|vacancies|openings?|results?|stellen)"
+    r"(?:\s+(?:found|available))?[.!?]*",
+    r"keine\s+(?:(?:offenen?\s+)?(?:stellenangebote?|stellen)|jobs?)"
+    r"(?:\s+(?:gefunden|verfügbar))?[.!?]*",
+    r"aktuell\s+keine\s+offenen\s+(?:stellen|stellenangebote|jobs?)[.!?]*",
+    r"geen\s+(?:vacatures|banen|openstaande\s+vacatures)[.!?]*",
+    r"nessuna\s+(?:posizione\s+aperta|offerta\s+di\s+lavoro)"
+    r"(?:\s+disponibile)?[.!?]*",
+    r"inga\s+lediga\s+(?:jobb|tjänster)[.!?]*",
+    r"no\s+se\s+(?:encontraron|han\s+encontrado)\s+(?:ofertas|empleos)"
+    r"(?:\s+de\s+empleo)?[.!?]*",
+    r"no\s+hay\s+(?:vacantes|ofertas\s+de\s+empleo|empleos)[.!?]*",
+))
+
+
+def explicit_empty_state_text(candidates):
+    """Return a standalone, explicit no-vacancy message or ``""``.
+
+    ``candidates`` must be text from a concise semantic/empty-state element,
+    not the page's whole body. Anchoring the phrase avoids treating prose like
+    "learn why no jobs are posted" or a footer CTA as evidence of zero roles.
+    """
+    if isinstance(candidates, str):
+        candidates = candidates.splitlines()
+    try:
+        values = list(candidates or ())
+    except TypeError:
+        values = []
+    for value in values:
+        text = re.sub(r"\s+", " ", str(value or "")).strip()
+        if not text or len(text) > 180:
+            continue
+        if any(pattern.fullmatch(text) for pattern in _EMPTY_STATE_TEXT_PATTERNS):
+            return text
+    return ""
+
 # Hosts that are known JS-only shells: never waste a static request on them.
 _STATIC_SKIP_HOSTS = (
     "myworkdayjobs.com", "icims.com", "taleo.net", "successfactors",
@@ -2394,7 +2510,9 @@ _SLUG_ID_SEGMENT_RE = re.compile(r"^(?:[a-z]{0,3}[-_]?\d{3,}[a-z0-9-]*|\d{4}-\d+
 def _title_from_url_slug(url):
     """Shared slug extraction: real text only, never UUID/hash/metadata."""
     try:
-        segments = [urllib.parse.unquote(part) for part in urlparse(url).path.split('/') if part]
+        parsed_url = urlparse(url)
+        segments = [urllib.parse.unquote(part) for part in parsed_url.path.split('/') if part]
+        is_workday = (parsed_url.hostname or '').lower().endswith('myworkdayjobs.com')
     except Exception:
         return ''
     for index in range(len(segments)-1,-1,-1):
@@ -2404,7 +2522,16 @@ def _title_from_url_slug(url):
             continue
         if segment.casefold() in _SLUG_STOP_SEGMENTS or '.' in segment:
             continue
-        segment = segment.split('--')[0]
+        # Workday puts the requisition ID after an underscore and may encode a
+        # title separator as a double hyphen: Aalto's
+        # "Professor--Energy-strategy_R48477" is the role, not the preceding
+        # "Otaniemi-Espoo-Finland" location. Strip only Workday's observed
+        # _R<digits> suffix and preserve the complete title before normalizing.
+        workday_title = re.fullmatch(r'(?P<title>.+?)_R\d{4,}(?:-\d+)?', segment, re.I) if is_workday else None
+        if workday_title:
+            segment = re.sub(r'-{2,}', ' ', workday_title.group('title'))
+        else:
+            segment = segment.split('--')[0]
         segment = re.sub(r'[-_](?:[A-Za-z]{0,3}[-_]?)?\d{4,}$','',segment)
         words = re.sub(r'[^\w]+',' ',segment).strip().casefold()
         after_id = index>0 and bool(_SLUG_ID_SEGMENT_RE.fullmatch(segments[index-1]))
@@ -2473,6 +2600,140 @@ def _static_card_fields(inner):
     if m:
         loc = _static_strip_tags(m.group(1))
     return title, loc
+
+
+class _DotlinkersCardTree(HTMLParser):
+    """Small stdlib DOM for Dotlinkers' labeled WordPress job cards."""
+    _VOID = frozenset((
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "param", "source", "track", "wbr",
+    ))
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = {"tag": "root", "attrs": {}, "content": []}
+        self.stack = [self.root]
+
+    def handle_starttag(self, tag, attrs):
+        node = {"tag": tag.casefold(), "attrs": dict(attrs), "content": []}
+        self.stack[-1]["content"].append(node)
+        if node["tag"] not in self._VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag.casefold() not in self._VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.casefold()
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index]["tag"] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1]["content"].append(data)
+
+
+def _dotlinkers_node_text(node):
+    text = "".join(
+        part if isinstance(part, str) else _dotlinkers_node_text(part)
+        for part in node.get("content", ()))
+    return re.sub(r"\s+", " ", unescape(text)).strip()
+
+
+def _dotlinkers_title_place(raw_title):
+    """Split Dotlinkers' observed ``Role | Place | #ID`` title suffix."""
+    raw_title = re.sub(r"\s+", " ", str(raw_title or "")).strip()
+    match = re.fullmatch(
+        r"\s*(?P<title>[^|]{2,180}?)\s*\|\s*(?P<place>[^|]{2,100}?)\s*"
+        r"\|\s*#?(?P<req>\d{3,})\s*", raw_title)
+    if not match:
+        return raw_title, ""
+    return match.group("title").strip(), match.group("place").strip()
+
+
+def _dotlinkers_static_card_fields(page_html, page_url):
+    """Map Dotlinkers posting URLs to the heading title and labeled location.
+
+    Their listing headings are ``Role | City | #requisition`` while each card
+    separately publishes ``<li><strong>Location:</strong> City, Poland</li>``.
+    Generic anchor parsing kept the suffix as part of the title and missed the
+    sibling location because it is neither inside the anchor nor a
+    ``job-location`` class. Scope parsing to this source and its observed card
+    class so arbitrary sites are unaffected.
+    """
+    try:
+        if (urlsplit(str(page_url or "")).hostname or "").lower().removeprefix("www.") != \
+                "dotlinkers-itrecruitment.com":
+            return {}
+        parser = _DotlinkersCardTree()
+        parser.feed(page_html or "")
+        parser.close()
+    except Exception:
+        return {}
+
+    def walk(node):
+        for child in node.get("content", ()):
+            if isinstance(child, dict):
+                yield child
+                yield from walk(child)
+
+    result = {}
+    for card in walk(parser.root):
+        if (card.get("tag") != "div"
+                or "gdlr-core-blog-grid" not in
+                set((card.get("attrs", {}).get("class") or "").split())):
+            continue
+        descendants = list(walk(card))
+        headings = [node for node in descendants
+                    if node.get("tag") in ("h1", "h2", "h3", "h4", "h5", "h6")
+                    and "gdlr-core-blog-title" in
+                    set((node.get("attrs", {}).get("class") or "").split())]
+        heading = headings[0] if headings else None
+        raw_title = _dotlinkers_node_text(heading) if heading else ""
+        location = ""
+        for node in descendants:
+            if node.get("tag") != "li":
+                continue
+            label = _dotlinkers_node_text(node)
+            match = re.match(
+                r"(?i)^\s*(?:location|work\s+location)\s*[:：]\s*(.{2,120}?)\s*$",
+                label)
+            if match:
+                location = match.group(1).strip()
+                break
+
+        # A handful of current cards omit the Location list item but their
+        # heading explicitly says Remote. Do not infer a place from a slug.
+        raw_title, suffix = _dotlinkers_title_place(raw_title)
+        if not location:
+            location = suffix
+
+        link_nodes = ([node for node in walk(heading) if node.get("tag") == "a"]
+                      if heading else [])
+        for anchor in link_nodes:
+            href = (anchor.get("attrs") or {}).get("href")
+            if not href:
+                continue
+            absolute = urljoin(page_url, unescape(str(href).strip()))
+            try:
+                parts = urlsplit(absolute)
+                source_host = (urlsplit(page_url).hostname or "").lower().removeprefix("www.")
+                target_host = (parts.hostname or "").lower().removeprefix("www.")
+            except ValueError:
+                continue
+            if (parts.scheme.casefold() != "https"
+                    or source_host != target_host
+                    or target_host != "dotlinkers-itrecruitment.com"
+                    or not re.fullmatch(
+                        r"/[a-z0-9]+(?:-[a-z0-9]+)*-\d{4,}-2/?", parts.path, re.I)):
+                continue
+            result[absolute] = (raw_title or _dotlinkers_node_text(anchor), location)
+    return result
+
+
 def _static_strip_tags(fragment):
     """Inner HTML of an anchor -> visible text."""
     if not fragment:
@@ -2772,8 +3033,16 @@ def _static_next_page_url(html, base_url):
     titled "Next Generation Engineer" is never treated as a pager.
     """
     rel_next = more_struct = more_text = numbered = ""
-    current = re.search(r"/page-(\d+)/?$", urlparse(base_url).path)
-    next_number = int(current[1])+1 if current else 2
+    def _page_number_and_root(path):
+        match = re.search(r"/page(?:/|-)(\d+)/?$", path or "", re.I)
+        if not match:
+            return 1, (path or "/").rstrip("/") or "/"
+        root = (path[:match.start()] or "/").rstrip("/") or "/"
+        return int(match.group(1)), root
+
+    base_parts = urlparse(base_url)
+    current_number, base_root = _page_number_and_root(base_parts.path)
+    next_number = current_number + 1
     for m in _STATIC_ANCHOR_FULL_RE.finditer(html or ""):
         attrs, inner = m.group(1), m.group(2)
         href = _static_attr(attrs, "href").strip()
@@ -2785,10 +3054,14 @@ def _static_next_page_url(html, base_url):
         if not more_struct and re.search(r"show_more|load_more|loadmore|load-more", blob, re.I):
             more_struct = href
         text = _static_strip_tags(inner).lower()
-        if (text == str(next_number) and urlparse(urljoin(base_url, href)).netloc == urlparse(base_url).netloc
-                and re.search(rf"/page-{next_number}/?$", urlparse(href).path)
-                and (urlparse(base_url).hostname or "").endswith(".randstad.be")):
-            numbered = href
+        if text == str(next_number):
+            candidate = urlparse(urljoin(base_url, href))
+            candidate_number, candidate_root = _page_number_and_root(candidate.path)
+            if (candidate.scheme.lower() == base_parts.scheme.lower()
+                    and candidate.netloc.lower() == base_parts.netloc.lower()
+                    and candidate_number == next_number
+                    and candidate_root.rstrip("/") == base_root.rstrip("/")):
+                numbered = href
         if not more_text and (text in _STATIC_NEXT_TEXT_EXACT
                               or text.startswith(_STATIC_MORE_TEXT_PREFIX)):
             more_text = href
@@ -2796,7 +3069,7 @@ def _static_next_page_url(html, base_url):
     return urljoin(base_url, found) if found else ""
 def _static_fetch_html(url, timeout_sec, lang):
     try:
-        req = urllib.request.Request(url, headers={
+        req = urllib.request.Request(_ascii_request_url(url), headers={
             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                            "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -2865,8 +3138,9 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
     host = (urlparse(seed_url).hostname or "").lower()
     if any(marker in host for marker in _STATIC_SKIP_HOSTS):
         return [], "static: skipped (known JS-only host)"
+    effective_url = seed_url
     try:
-        req = urllib.request.Request(seed_url, headers={
+        req = urllib.request.Request(_ascii_request_url(seed_url), headers={
             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                            "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -2875,6 +3149,7 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
             "Accept-Language": _static_accept_language(seed_url),
         })
         with urllib.request.urlopen(req, timeout=timeout_sec, context=tls_context(seed_url)) as resp:
+            effective_url = (resp.geturl() if callable(getattr(resp, "geturl", None)) else "") or seed_url
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if "html" not in ctype and "xml" not in ctype:
                 return [], f"static: non-HTML content-type ({ctype[:40]})"
@@ -2959,6 +3234,7 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
     def _collect(page_html, page_url):
         from packtoworkeu.scanning.career.posting_fields import listing_locations
         sibling_locations = listing_locations(page_html,page_url)
+        dotlinkers_fields = _dotlinkers_static_card_fields(page_html,page_url)
         added = 0
         for href, inner, inner_markup in _parse_static_anchors_full(page_html):
             href = unescape(href.strip())
@@ -2973,7 +3249,8 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
             if absolute in seen:
                 continue
             card_title, card_loc = _static_card_fields(inner_markup)
-            title = (card_title or _static_attr_title(inner_markup, inner)
+            _dot_title, _dot_location = dotlinkers_fields.get(absolute, ("", ""))
+            title = (_dot_title or card_title or _static_attr_title(inner_markup, inner)
                      or _static_strip_tags(inner))
             if not title:
                 continue
@@ -2992,16 +3269,17 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
             jobs.append({
                 "job_title": title,
                 "job_url": absolute,
-                "location_hint": sibling_locations.get(absolute) or card_loc,
-                "posting_location_field": absolute in sibling_locations,
+                "location_hint": sibling_locations.get(absolute) or _dot_location or card_loc,
+                "posting_location_field": bool(
+                    sibling_locations.get(absolute) or _dot_location or card_loc),
                 "card_context": "",
                 "extraction_method": "static_html",
             })
         return added
-    _collect(html, seed_url)
-    _lang = _static_accept_language(seed_url)
-    _visited = {seed_url}
-    _page_html, _page_url = html, seed_url
+    _collect(html, effective_url)
+    _lang = _static_accept_language(effective_url)
+    _visited = {seed_url, effective_url}
+    _page_html, _page_url = html, effective_url
     _pages = 1
     _interrupted = ""
     _static_block = ""
@@ -3035,12 +3313,24 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
         return jobs,ListingDiagnostic(f"static HTML: {len(jobs)} ({_pages} page(s){_more}); listing incomplete: observed forward page remains",needs_dom=True,complete=False,expected_total=stated_job_total(html))
     if _interrupted:
         return jobs,ListingDiagnostic(f'static HTML: {len(jobs)} ({_pages} page(s)); listing incomplete: {_interrupted}',needs_dom=not (getattr(_page_html,'fetch_error','') and not _static_block),block_reason=_static_block,complete=False)
-    continuation = listing_continuation(_page_html,len(jobs))
+    _continuation_html = _page_html
+    if host.removeprefix("www.") == "dotlinkers-itrecruitment.com":
+        # These two controls expand taxonomy facets, not the job list. The
+        # generic continuation detector matches their visible label "See All"
+        # and would restart a full browser crawl despite the terminal board
+        # page having no forward pagination link.
+        _continuation_html = re.sub(
+            r"""(?is)<button\b(?=[^>]*\bid=["']toggle-(?:categories|locations)["'])"""
+            r"[^>]*>.*?</button>", "", _page_html)
+    continuation = listing_continuation(_continuation_html,len(jobs))
     if continuation:
         return jobs,ListingDiagnostic(f"static HTML: {len(jobs)} ({_pages} page(s){_more}); listing incomplete: {continuation}",needs_dom=True,complete=False,expected_total=stated_job_total(html))
     _total=stated_job_total(html)
-    if _total is not None and _total==len(jobs):
-        return jobs,ListingDiagnostic(f'static HTML: {len(jobs)} ({_pages} page(s){_more}); stated total {_total} reconciled',complete=True)
+    if _total is not None:
+        if _total == len(jobs):
+            return jobs,ListingDiagnostic(f'static HTML: {len(jobs)} ({_pages} page(s){_more}); stated total {_total} reconciled',complete=True)
+        if _total > len(jobs):
+            return jobs,ListingDiagnostic(f'static HTML: {len(jobs)} ({_pages} page(s){_more}); listing incomplete: stated total {_total} exceeds {len(jobs)} collected',needs_dom=True,complete=False,expected_total=_total)
     return jobs,ListingDiagnostic(f"static HTML: {len(jobs)} ({_pages} page(s){_more}); listing completeness unverified (no independent result total)",complete=None)
 # ── FIX P37 (2026-10-06): a COMPANY NAME is not a town ────────────────────
 # _town_from_address() reads "<Town> , Via della Tollegna 1". On Oracle Cloud
@@ -3233,13 +3523,20 @@ _SUPPORT_FACET_SEGS = {
     "visasponsorship", "relocation", "remote", "hybrid", "onsite",
     "workfromhome",
 }
+_SUFFIX_FACET_SEG_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+){0,6}-(?:country|industry|category|department|location|region|sector)$",
+    re.I,
+)
+_PLURAL_JOB_FACET_HOSTS = frozenset(("worldwiders.com", "www.worldwiders.com"))
 def is_category_facet_url(url):
     """P33: /jobs/<Department>, /jobs/<COUNTRY-City> and friends."""
     seg = _url_last_segment(url)
     if not seg or len(seg) > 90:
         return False
     try:
-        segs = [x for x in urlparse(url).path.split("/") if x]
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        segs = [x for x in parsed.path.split("/") if x]
     except Exception:
         return False
     if len(segs) >= 2 and re.sub(
@@ -3251,9 +3548,16 @@ def is_category_facet_url(url):
             "job", "jobs", "career", "careers", "vacancy", "vacancies",
             "offerte", "stellenangebote", "empleo", "emploi"):
         return False
+    # Plural /jobs/<facet> on hosts whose real postings live under /job/<slug>-<id>
+    # (e.g. worldwiders.com/jobs/sweden, /jobs/mid, /jobs/director-2).
+    if host in _PLURAL_JOB_FACET_HOSTS and segs[-2].lower() == "jobs":
+        return True
     if any(ch.isdigit() for ch in seg):
         # A real slug almost always carries the requisition id.
         return bool(_GEO_FACET_SEG_RE.match(seg))
+    if segs[-2].lower() in ("jobs", "careers", "vacancies") and _SUFFIX_FACET_SEG_RE.match(seg):
+        # /jobs/australia-country, /jobs/health-and-care-industry, etc.
+        return True
     if _GEO_FACET_SEG_RE.match(seg):
         return True
     if seg.isupper() and len(seg) > 3:
@@ -3261,6 +3565,19 @@ def is_category_facet_url(url):
         return True
     if _DEPT_SEGMENT_RE.match(seg):
         return True
+    # Lowercase country-only directory slug under plural /jobs/<country>
+    # (e.g. /jobs/sweden, /jobs/united-kingdom) with no digits and no role word.
+    if (segs[-2].lower() in ("jobs", "careers", "vacancies")
+            and not _ROLE_WORD_RE.search(seg.replace("-", " "))
+            and country_from_location is not None):
+        slug_label = seg.replace("-", " ").replace("_", " ").strip()
+        if slug_label and len(slug_label.split()) <= 4:
+            try:
+                resolved = (country_from_location(slug_label) or "").strip()
+                if resolved and resolved.casefold() == slug_label.casefold():
+                    return True
+            except Exception:
+                pass
     # Structural fallback, so the fix does not depend on a vocabulary that can
     # never be complete ("Sales-and-Sales-Related",
     # "Banken-Finanz-Versicherungen"). A facet chip is Title-Cased, carries no
@@ -3520,8 +3837,7 @@ def _is_dns_error(exc: Exception) -> bool:
 # it passes the limit the scanner stops retrying navigation, and one clear line in each
 # seed's diagnostics says why.
 _OFFLINE_STREAK_LIMIT = 3
-_OFFLINE_MARKERS = ('ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED', 'ERR_INTERNET_FAILED',
-                    'ERR_ADDRESS_UNREACHABLE', 'ERR_CONNECTION_TIMED_OUT', 'ERR_NAME_NOT_RESOLVED')
+_OFFLINE_MARKERS = ('ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED', 'ERR_INTERNET_FAILED')
 
 
 def is_no_route_failure(*messages) -> bool:
@@ -3545,9 +3861,9 @@ def _route_wait_max_sec() -> float:
     Pause stay responsive, and expiry never fabricates a verdict -- targets
     simply proceed and the end-of-run sweep / Resume get their chance."""
     try:
-        return max(0.0, float(os.environ.get("PACKTOWORKEU_ROUTE_WAIT_SEC", "1800")))
+        return min(120.0, max(0.0, float(os.environ.get("PACKTOWORKEU_ROUTE_WAIT_SEC", "30"))))
     except (TypeError, ValueError):
-        return 1800.0
+        return 30.0
 
 
 _ROUTE_WAIT_POLL_SEC = 10.0
@@ -3895,6 +4211,9 @@ _LABEL_LOC_PATTERNS = (
 _LABEL_LOC_JUNK = re.compile(
     r"(?i)(cookie|privacy|consent|javascript|function\s*\(|\{|\}|©|all rights|"
     r"sign in|log in|apply now|search|filter|select|choose|menu|home\s*$)")
+_LABEL_NOISE_RE = re.compile(
+    r"(?is)<(script|style|noscript|svg)\b[^>]*>.*?</\1>")
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
 def extract_labelled_location(html, limit=6):
     """Pull location values out of label/value metadata strips in raw HTML.
     Returns a list of candidate strings (strongest first), never None. The
@@ -3903,12 +4222,24 @@ def extract_labelled_location(html, limit=6):
     """
     if not html:
         return []
+    low = html.lower()
+    if "<script" in low or "<svg" in low or "<style" in low:
+        html = _LABEL_NOISE_RE.sub(" ", html)
     out = []
     seen = set()
-    for pat in _LABEL_LOC_PATTERNS:
-        for m in pat.finditer(html):
+    plain = None
+    for idx, pat in enumerate(_LABEL_LOC_PATTERNS):
+        if idx == 3:
+            # Plain-text "Location: X" pattern runs orders of magnitude faster
+            # on tag-stripped text and avoids scanning thousands of HTML attrs.
+            if plain is None:
+                plain = _TAG_STRIP_RE.sub("\n", html)
+            target = plain
+        else:
+            target = html
+        for m in pat.finditer(target):
             val = unescape(m.group(1) or "")
-            val = re.sub(r"<[^>]+>", " ", val)
+            val = _TAG_STRIP_RE.sub(" ", val)
             val = re.sub(r"\s+", " ", val).strip(" \t\r\n,;:|-·•")
             if not val or len(val) < 2 or len(val) > 80:
                 continue
@@ -4086,12 +4417,6 @@ def apply_support_fp_guards(visa, reloc, text, title=""):
     untouched, so this can never invent a verdict.
     """
     text = text or ""
-    # (6) hedged sponsorship offer ("we do sponsor visas, however ...") ->
-    #     Possible. Decided 2026-10-19: not a Yes, and not an Unknown either,
-    #     because the offer exists but its terms are conditional.
-    if visa == VERDICT_YES and _sponsorship_hedged(text):
-        visa = _VERDICT_POSSIBLE
-        _guard_hit("6_hedged_sponsorship")
     # (1) "sponsorship" alone is ambiguous (event/brand/partnership). A visa
     #     "Yes" needs an actual visa/immigration/work-authorization keyword.
     if visa == VERDICT_YES and not _SUPPORT_VISA_KEYWORD_RE.search(text):
@@ -4157,6 +4482,13 @@ def apply_support_fp_guards(visa, reloc, text, title=""):
             if reloc == VERDICT_YES:
                 reloc = VERDICT_UNKNOWN
                 _guard_hit("8_eu_internal_only_reloc")
+    # (6) hedged sponsorship offer ("we do sponsor visas, however ...") ->
+    #     Possible. Runs LAST so false-positive guards (1)-(5), (7), (8)
+    #     cannot be bypassed when hedged wording co-occurs with a non-benefit
+    #     (e.g. Global Mobility Manager, event/duty sponsorship, EU-only).
+    if visa == VERDICT_YES and _sponsorship_hedged(text):
+        visa = _VERDICT_POSSIBLE
+        _guard_hit("6_hedged_sponsorship")
     return visa, reloc
 # ─────────────── PROVIDER SNIFFING (FIX W1-1, 2026-10-04) ────────────────
 # 305 of 328 career seeds carry provider=auto.  `_fetch_provider_jobs` has no
@@ -4234,7 +4566,6 @@ _SNIFF_WORKDAY = re.compile(
 _SNIFF_UNSUPPORTED = (
     ("successfactors", r"(career\d*\.successfactors\.(?:eu|com)|/sfcareer/)"),
     ("taleo", r"\.taleo\.net"),
-    ("avature", r"\.avature\.net"),
 )
 # FIX P19: icims and eightfold moved OUT of the unsupported list -- both now
 # have an adapter. Neither fingerprint carries the API host, so the slug is
@@ -4242,6 +4573,10 @@ _SNIFF_UNSUPPORTED = (
 _SNIFF_EIGHTFOLD = re.compile(
     r"([A-Za-z0-9-]+\.eightfold\.ai)|(/api/apply/v2/jobs)", re.I)
 _SNIFF_ICIMS = re.compile(r"[A-Za-z0-9-]*\.icims\.com", re.I)
+_SNIFF_AVATURE = re.compile(
+    r"(?:\.avature\.(?:net|com)|/SearchJobs/?\?[^\"'\s]*(?:jobRecordsPerPage|listFilterMode|jobOffset)=)",
+    re.I,
+)
 def sniff_provider(text, base_url=""):
     """Find an ATS fingerprint in a careers page.
     Returns ``(provider, slug, note)``.  ``provider`` is "" when nothing
@@ -4289,6 +4624,11 @@ def sniff_provider(text, base_url=""):
         return "eightfold", (m.group(1) or urlparse(base_url).netloc), ""
     if _SNIFF_ICIMS.search(blob):
         return "icims", urlparse(base_url).netloc, ""
+    if _SNIFF_AVATURE.search(blob) or (
+        re.search(r"/JobDetail/", blob, re.I)
+        and re.search(r"(?:paginationNextLink|jobOffset=|article__header__text__title)", blob, re.I)
+    ):
+        return "avature", urlparse(base_url).netloc, ""
     for name, pat in _SNIFF_UNSUPPORTED:
         if re.search(pat, blob, re.I):
             return "", "", name
@@ -4410,19 +4750,22 @@ class _JDCache:
                 return
             snapshot = dict(self._data)
             self._dirty = 0
-        try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(snapshot, fh)
-            os.replace(tmp, self.path)
-        except Exception:
-            pass
+            try:
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                tmp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(snapshot, fh)
+                os.replace(tmp, self.path)
+            except Exception:
+                pass
 _JD_CACHE = None
+_JD_CACHE_LOCK = threading.Lock()
 def _jd_cache():
     global _JD_CACHE
     if _JD_CACHE is None:
-        _JD_CACHE = _JDCache()
+        with _JD_CACHE_LOCK:
+            if _JD_CACHE is None:
+                _JD_CACHE = _JDCache()
     return _JD_CACHE
 def workday_cxs_detail_url(url):
     """Workday public job page -> its CXS detail API URL, or "" when the URL is
@@ -4446,7 +4789,7 @@ def workday_cxs_detail_url(url):
     return f"{parsed.scheme}://{parsed.netloc}/wday/cxs/{m.group(1)}/{site}/{rest}"
 class CareerPortalScanner:
     def __init__(self, input_csv="company_Career_seed.csv", output_csv="scraped_jobs_v7.csv",
-                 max_workers=None, detail_scan=False, resume=False,
+                 max_workers=None, detail_scan=None, resume=False,
                  allow_synthetic=False, skip_preflight=True, cancel_event=None,
                  only_companies=None, max_company_time_sec=None, pause_event=None):
         self.input_csv = input_csv
@@ -4458,8 +4801,13 @@ class CareerPortalScanner:
         self._detail_count = 0
         self._detail_host_lock = threading.Lock()
         self._error_lock = threading.Lock()
+        self._offline_state_lock = threading.Lock()
         self._detail_state = DetailRequestState()
-        self._http_schedule = HttpSchedule(total=recommended_workers("http"), per_host=2)
+        _http_total = recommended_workers("http")
+        self._http_schedule = HttpSchedule(
+            total=_http_total,
+            per_host=3 if _http_total >= 6 else 2,
+        )
         self._captured_jd_identities = {}
         self._detail_host_failures = {}
         self._detail_security_failures = {}
@@ -4511,7 +4859,10 @@ class CareerPortalScanner:
         self._jd_browser_sem = threading.Semaphore(1)
         self._jd_browser_lock = threading.Lock()
         self._jd_browser_used = 0
-        self.detail_scan = detail_scan or ProductionScannerConfig.ENABLE_DETAIL_SCAN
+        # `None` means inherit the process setting; an explicit False is a
+        # deliberate opt-out and must not be promoted by the default-on config.
+        self.detail_scan = (ProductionScannerConfig.ENABLE_DETAIL_SCAN
+                            if detail_scan is None else bool(detail_scan))
         self.resume = bool(resume)
         # J1: retained for API compatibility but no longer gates anything —
         # #job= fragment URLs are treated as real job URLs (see process_job).
@@ -4878,19 +5229,52 @@ class CareerPortalScanner:
                 return True
         except Exception:
             pass
-        hosts = list(getattr(self, "_probe_hosts", ()) or ())
-        if not hosts:
-            return True  # nothing to probe against: never gate the run
-        for host in hosts[:4]:
-            try:
-                infos = socket.getaddrinfo(host, 443, socket.AF_INET)
-                if not infos:
-                    continue
-                with socket.create_connection((infos[0][4][0], 443), timeout=3):
-                    return True
-            except Exception:
-                continue
+        # Do not issue unbounded getaddrinfo calls from a recovery gate.
+        # A failed literal probe expires with the short route-wait budget;
+        # normal target requests then supply their own transport outcomes.
+
         return False
+
+    def _offline_lock(self):
+        """Return the lock protecting the run-wide outage streak.
+
+        The counter is updated by independent company workers; the lock is
+        created in ``__init__`` and lazily repaired for lightweight test or
+        compatibility instances constructed with ``__new__``.
+        """
+        lock = getattr(self, "_offline_state_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._offline_state_lock = lock
+        return lock
+
+    def _offline_streak_snapshot(self):
+        with self._offline_lock():
+            return int(getattr(self, "_offline_streak", 0) or 0)
+
+    def _reset_offline_streak(self):
+        with self._offline_lock():
+            self._offline_streak = 0
+
+    def _note_route_restored(self, gate=None):
+        """Atomically clear the outage streak and the paused-route gate."""
+        gate = gate if gate is not None else getattr(self, "_route_down", None)
+        with self._offline_lock():
+            self._offline_streak = 0
+            if gate is not None:
+                gate.clear()
+
+    def _note_offline_seed_failure(self):
+        """Atomically count a no-route seed failure and trip the run gate."""
+        gate = getattr(self, "_route_down", None)
+        with self._offline_lock():
+            self._offline_streak = int(getattr(self, "_offline_streak", 0) or 0) + 1
+            streak = self._offline_streak
+            tripped = bool(gate is not None and streak >= _OFFLINE_STREAK_LIMIT
+                           and not gate.is_set())
+            if tripped:
+                gate.set()
+            return streak, tripped
 
     def _wait_for_route(self, label="?"):
         """Block while the offline gate is shut. True only if cancelled."""
@@ -4909,8 +5293,7 @@ class CareerPortalScanner:
                       f"(max {budget:.0f}s, Stop still works)", flush=True)
                 announced = True
             if self._probe_route_once():
-                gate.clear()
-                self._offline_streak = 0
+                self._note_route_restored(gate)
                 print("[network] route restored; scan resuming", flush=True)
                 return False
             if time.monotonic() - started >= budget:
@@ -4928,7 +5311,7 @@ class CareerPortalScanner:
                 return True
         return False
 
-    def _http_fetch_with_retry(self, url, headers, parse_json=True, post_body=None):
+    def _http_fetch_with_retry(self, url, headers, parse_json=True, post_body=None, record_detail=False):
         """GET (or JSON POST when post_body is given) a provider/API URL with
         transient-error retry + exponential backoff.
         Returns decoded body (str). Raises the last exception if all attempts fail.
@@ -4940,24 +5323,26 @@ class CareerPortalScanner:
             headers.setdefault("Content-Type", "application/json")
         last_exc = None
         dns_retried = False
+        req_url = _ascii_request_url(url)
         for attempt in range(1, self.config.HTTP_RETRIES + 1):
             check_cancelled(self.cancel_event)
             try:
-                req = urllib.request.Request(url, data=data, headers=headers,
+                req = urllib.request.Request(req_url, data=data, headers=headers,
                                              method="POST" if data is not None else "GET")
                 with urllib.request.urlopen(req, timeout=self.config.HTTP_TIMEOUT_SEC, context=tls_context(url)) as resp:
                     raw = resp.read().decode("utf-8", "replace")
-                _block=challenge_reason(raw,subject='detail')
+                _block=challenge_reason(raw,subject='detail' if record_detail else 'listing')
                 if _block:
-                    self._detail_state.register(url,getattr(self._tls,'detail_scope',''))
-                    self._note_detail_failure(url,_block,blocked=True,**response_metadata(raw,status=getattr(resp,'status',0)))
+                    if record_detail:
+                        self._detail_state.register(url,getattr(self._tls,'detail_scope',''))
+                        self._note_detail_failure(url,_block,blocked=True,**response_metadata(raw,status=getattr(resp,'status',0)))
                     raise RuntimeError('blocked access: '+_block)
-                if self._detail_state.outcomes.get(url,{}).get('kind')=='blocked':
+                if record_detail and self._detail_state.outcomes.get(url,{}).get('kind')=='blocked':
                     self._detail_state.observe(url,kind='resolved',reason='subsequent provider HTTP response readable',transport='HTTP')
                 return raw
             except urllib.error.HTTPError as exc:
-                _block=http_error_reason(exc)
-                if _block:
+                _block=http_error_reason(exc, subject='detail' if record_detail else 'listing')
+                if _block and record_detail:
                     self._detail_state.register(url,getattr(self._tls,'detail_scope',''))
                     self._note_detail_failure(url,_block,blocked=True,**getattr(exc,'response_evidence',{}))
 
@@ -5185,6 +5570,9 @@ class CareerPortalScanner:
                 check_cancelled(self.cancel_event)
                 waited = time.monotonic() - wait_t0
                 if max_wait_sec is not None and waited >= max_wait_sec:
+                    if not required:
+                        yield False
+                        return
                     raise _BrowserBusy(
                         f"no free browser worker after {waited:.0f}s "
                         f"(cap {max_wait_sec:.0f}s); target deferred")
@@ -5221,6 +5609,17 @@ class CareerPortalScanner:
             return max(30.0, float(os.environ.get("PACKTOWORKEU_BROWSER_WAIT") or 150))
         except (TypeError, ValueError):
             return 150.0
+
+    @staticmethod
+    def _browser_fallback_wait_cap():
+        """Queue-wait cap for optional detail browser fallback (seconds).
+        Prevents a 1-job fallback (e.g. Jobs in Vienna waiting 1200s behind a
+        long browser listing) from tying up a company worker for 10–20 minutes
+        when HTTP detail results are already in hand."""
+        try:
+            return max(15.0, float(os.environ.get("PACKTOWORKEU_BROWSER_FALLBACK_WAIT") or 120))
+        except (TypeError, ValueError):
+            return 120.0
 
     @staticmethod
     def _apply_page_timeouts(page, timeout_ms):
@@ -5951,22 +6350,29 @@ class CareerPortalScanner:
         return text
     def has_job_identifier_query(self, url):
         from packtoworkeu.core.job_identity import split_career_posting
-        if split_career_posting(url):return True
+        if split_career_posting(url):
+            return True
         try:
             parsed = urlparse(url)
-            q = parsed.query.lower()
             path = parsed.path.lower()
+            params = parse_qsl(parsed.query, keep_blank_values=False)
         except Exception:
             return False
-        strong = re.search(
-            r"(^|&)(job|jobid|job_id|jid|gh_jid|req|reqid|requisition|"
-            r"requisitionid|career_job_req_id|posting|postingid|externaljobid)=",
-            q, re.IGNORECASE,
-        )
-        if strong:
-            return True
-        # Generic id= is identity only on an explicitly job-shaped path (e.g. Coop view-job.php?id=...).
-        return bool(re.search(r"(^|&)id=", q, re.I) and re.search(r"job|vacanc|position", path, re.I))
+        strong = {
+            "job", "jobid", "job_id", "jid", "gh_jid", "req", "reqid",
+            "requisition", "requisitionid", "career_job_req_id", "posting",
+            "postingid", "externaljobid", "postid",
+        }
+        for key, value in params:
+            if not str(value or "").strip():
+                continue
+            if key.casefold() in strong:
+                return True
+            # Generic id= is identity only on an explicitly job-shaped path
+            # (e.g. Coop view-job.php?id=...).
+            if key.casefold() == "id" and re.search(r"job|vacanc|position", path, re.I):
+                return True
+        return False
     @staticmethod
     def _is_teddy_detail_route(url):
         """Only the observed Teddy numeric hash route selects a real posting."""
@@ -6520,6 +6926,10 @@ class CareerPortalScanner:
             return False
         t = re.sub(r"\s+", " ", title).strip()
         low = t.casefold()
+        # Missing-title sentinels are not postings titles. Reject them here so
+        # the normal URL/detail title-rescue path can recover a real role.
+        if low in {"unknown", "not specified", "n/a", "na", "none", "tbd", "?", "-"}:
+            return False
         if metadata_title(t) or card_metadata_title(t):
             return False
         if category_label(t):
@@ -6662,14 +7072,24 @@ class CareerPortalScanner:
         # A title that is nothing but a place. _title_is_pure_location only
         # consults a ~190-entry list, which has Amsterdam but not Antwerpen;
         # the full location parser and the country resolver know both.
+        # Guard against tiny-town token collisions on multi-word titles (e.g.
+        # "Spa Therapist" -> "Spa" in BE, "Line haul Supervisor" -> "Line" in
+        # CZ): only reject when the ENTIRE title is a pure place/country or a
+        # single-word / comma-separated location.
         if len(t.split()) <= 3 and not self.config.ROLE_WORD_PATTERN.search(t):
             try:
-                if self._location_from_line(t):
+                _loc_hit = self._location_from_line(t)
+                if _loc_hit and (self._norm(_loc_hit) == self._norm(t) or "," in t):
                     return False
             except Exception:
                 pass
             try:
-                if country_from_location is not None and (
+                _is_whole_place_shape = (
+                    len(t.split()) == 1
+                    or "," in t
+                    or self._w3_norm(t) in self._W3_COUNTRY_ALIASES
+                )
+                if _is_whole_place_shape and country_from_location is not None and (
                         country_from_location(t) or "").strip():
                     return False
             except Exception:
@@ -6827,6 +7247,30 @@ class CareerPortalScanner:
         r"offene[-_]stellen(?:angebote)?|stellenangebote|stellenanzeigen|"
         r"vacatures?|vacancies?|offres?|offerte(?:[-_]di[-_]lavoro)?|"
         r"posizioni[-_]aperte|annunci?(?:[-_]di[-_]lavoro)?|ofertas?|empleos?|puestos?)(?:/|$)", re.I)
+    @staticmethod
+    def _is_dotlinkers_posting_url(url, source_url):
+        """Accept the observed Dotlinkers WordPress posting route, source-bound.
+
+        Their public cards use root-level ``<role>-<requisition>-2/`` URLs,
+        which carry neither a conventional /jobs/ segment nor query ID. Keep
+        this narrow to the selected Dotlinkers board and its current URL shape.
+        """
+        try:
+            target = urlsplit(str(url or ""))
+            source = urlsplit(str(source_url or ""))
+            host = lambda parts: (parts.hostname or "").lower().removeprefix("www.")
+            return (
+                target.scheme.lower() == "https"
+                and source.scheme.lower() == "https"
+                and host(target) == host(source) == "dotlinkers-itrecruitment.com"
+                and not target.username and not target.password
+                and bool(re.fullmatch(
+                    r"/[a-z0-9]+(?:-[a-z0-9]+)*-\d{4,}-2/?",
+                    target.path, re.I))
+            )
+        except ValueError:
+            return False
+
     @classmethod
     def _is_direct_listing_seed_url(cls, seed_url):
         """Whether the seed itself is intended to be a listing, not a landing page.
@@ -6838,6 +7282,10 @@ class CareerPortalScanner:
         parsed = urlparse(str(seed_url or ""))
         path = (parsed.path or "").rstrip("/") or "/"
         low = path.casefold()
+        host = (parsed.hostname or "").lower().removeprefix("www.")
+        if (host == "dotlinkers-itrecruitment.com"
+                and re.fullmatch(r"/category/job-offers-en(?:/page/\d+)?/?", parsed.path or "", re.I)):
+            return True
         if cls._DIRECT_LISTING_SUBPATH_RE.search(low):
             return True
         if cls._DIRECT_LISTING_PATH_RE.search(low):
@@ -6950,7 +7398,9 @@ class CareerPortalScanner:
                 const u = new URL(href, location.href);
                 const p = u.pathname.toLowerCase();
                 if (/(privacy|cookie|terms|legal|contact|about|blog|news|login|signup)/i.test(p)) return false;
-                if (/[?&](job|jobid|job_id|jid|gh_jid|req|reqid|requisition|posting|postingid|id)=/i.test(u.search)) return true;
+                if (/[?&](job|jobid|job_id|jid|gh_jid|req|reqid|requisition|posting|postingid|postid|id)=/i.test(u.search)) return true;
+                if (u.hostname.toLowerCase().replace(/^www\./, '') === 'dotlinkers-itrecruitment.com'
+                    && /^\/[a-z0-9]+(?:-[a-z0-9]+)*-\d{4,}-2\/?$/i.test(p)) return true;
                 return /(\/(?:jobangebote?|stellenangebote?|stellenanzeigen?|stelle|vacanc(?:y|ies)|opening|position|requisition|posting|annonce|offre?s?|offert(?:a|e)(?:-di-lavoro)?|posizion[ei]|annunci?|lavoro|empleo?s?|puesto?s?|oferta?s?|vag[ae]s?|werk(?:en-bij)?|vacatures?|job[s]?|role|recruit|jobsuche|find-job)\/[^/?#]+)/i.test(p)
                     || /\/(?:job|role|requisition|posting)\/[A-Za-z0-9_-]{2,}(?:\/|$)/i.test(p)
                     || /\/(?:career|careers)\/\d{3,}(?:[\/?#]|$)/i.test(p);
@@ -6985,7 +7435,20 @@ class CareerPortalScanner:
             return out;
         }"""
         try:
-            return target.evaluate(js) or []
+            rows = target.evaluate(js) or []
+            page_url = str(getattr(target, "url", "") or "")
+            host = (urlsplit(page_url).hostname or "").lower().removeprefix("www.")
+            if host == "dotlinkers-itrecruitment.com":
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    title, place = _dotlinkers_title_place(row.get("job_title"))
+                    if title:
+                        row["job_title"] = title
+                    if place and not row.get("location_hint"):
+                        row["location_hint"] = place
+                        row["posting_location_field"] = True
+            return rows
         except Exception:
             return []
     @staticmethod
@@ -7033,6 +7496,8 @@ class CareerPortalScanner:
             return False
         from packtoworkeu.core.job_identity import administrative_action,source_bound_external_posting
         if source_bound_external_posting(url,self._current_seed_url):return True
+        if self._is_dotlinkers_posting_url(url, self._current_seed_url):
+            return True
         if administrative_action(url):
             return False
         strong_detail = self.has_job_identifier_query(url) or explicit_detail_url(url)
@@ -8914,7 +9379,7 @@ class CareerPortalScanner:
         if prov:
             return prov, slug, note
         try:
-            req = urllib.request.Request(url, headers={
+            req = urllib.request.Request(_ascii_request_url(url), headers={
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                                "AppleWebKit/537.36 Chrome/126 Safari/537.36"),
                 "Accept": "text/html,application/xhtml+xml,*/*",
@@ -9010,10 +9475,17 @@ class CareerPortalScanner:
         pools. The site exposes no per-job URLs (JS rows), so job_url is
         the seed listing page + #job=<id> (synthetic but stable/unique).
         """
-        slug = (target_row.get("board_slug") or "").strip()
         seed_url = (target_row.get("careers_url") or "").strip().rstrip("/")
+        slug = provider_slug(target_row.get("board_slug"), seed_url, "pam")
         if not slug or not seed_url:
             return [], "pam API skipped: need board_slug + careers_url"
+        _pam_host = (urlparse(seed_url).hostname or "").lower()
+        _is_test_host = (
+            _pam_host in ("example.com", "localhost")
+            or _pam_host.endswith((".example", ".invalid", ".test", ".localhost"))
+        )
+        if _pam_host and not _is_test_host and not (_pam_host == "gruppopam.it" or _pam_host.endswith(".gruppopam.it")):
+            return [], f"pam API skipped: careers_url host {_pam_host!r} is not gruppopam.it"
         headers = {"User-Agent": "Mozilla/5.0 Chrome/126 Safari/537.36",
                    "Accept": "application/json"}
         url = ("https://lavoraconnoi.gruppopam.it/api.php?function=job-posts"
@@ -9085,17 +9557,25 @@ class CareerPortalScanner:
         every row, JD text and an exact location for the first
         PACKTOWORKEU_DIGITALRECRUITERS_DETAILS of them.
         """
-        slug = (target_row.get("board_slug") or "").strip()
         seed_url = (target_row.get("careers_url") or "").strip().rstrip("/")
+        slug = provider_slug(target_row.get("board_slug"), seed_url, "digitalrecruiters")
         if not slug or not seed_url:
             return [], "digitalrecruiters API skipped: need board_slug + careers_url"
+        _dr_seed_host = (urlparse(seed_url).hostname or "").lower()
+        _dr_slug_host = slug.lower().split("/")[0]
+        if _dr_seed_host and _dr_slug_host and _dr_slug_host != _dr_seed_host:
+            _s_root = ".".join(_dr_seed_host.split(".")[-2:])
+            _k_root = ".".join(_dr_slug_host.split(".")[-2:])
+            if _s_root != _k_root and not _dr_slug_host.endswith(".digitalrecruiters.com"):
+                return [], (f"digitalrecruiters API skipped: board_slug {_dr_slug_host!r} "
+                            f"does not match careers_url host {_dr_seed_host!r}")
         headers = {"User-Agent": "Mozilla/5.0 Chrome/126 Safari/537.36",
                    "Accept": "application/json",
                    "Origin": f"https://{slug}", "Referer": seed_url}
         # language segment of the public site ("/it/annonces" -> "it")
         _dr_parts = [p for p in urlparse(seed_url).path.split("/") if p]
         _dr_lang = _dr_parts[0] if (_dr_parts and len(_dr_parts[0]) == 2) else "en"
-        jobs, seen, page = [], set(), 1
+        jobs, seen, page, total = [], set(), 1, 0
         while page <= 10:  # safety cap: 10 x 100
             if check_control(self.cancel_event, self.pause_event):
                 break
@@ -9133,8 +9613,10 @@ class CareerPortalScanner:
             if len(items) < 100 or (total and len(seen) >= total):
                 break
             page += 1
+        _dr_truncated = bool((total and len(seen) < total) or page > 10)
         # W3-4: per-ad detail -> JD text + an exact, structured location.
-        note = f"digitalrecruiters API: {len(jobs)}"
+        note = (f"digitalrecruiters API: {len(jobs)} of {total}; listing incomplete: page cap or truncation"
+                if _dr_truncated else f"digitalrecruiters API: {len(jobs)}")
         try:
             cap = int(os.environ.get("PACKTOWORKEU_DIGITALRECRUITERS_DETAILS", "2000"))
         except ValueError:
@@ -9154,6 +9636,8 @@ class CareerPortalScanner:
                         f"https://api.digitalrecruiters.com/public/v1/"
                         f"careers-site/job-ads/{jid}?domainName={slug}",
                         headers))
+                except ScanCancelled:
+                    raise
                 except Exception:
                     continue
                 body = " ".join(x for x in (det.get("description") or "",
@@ -9175,7 +9659,7 @@ class CareerPortalScanner:
     def _fetch_teamtailor_jobs(self, target_row):
         """Teamtailor public feed: https://<slug>.teamtailor.com/jobs.json"""
         seed = (target_row.get("careers_url") or "").strip()
-        slug = (target_row.get("board_slug") or "").strip()
+        slug = provider_slug(target_row.get("board_slug"), seed, "teamtailor")
         host = urlparse(seed).hostname or ""
         if not slug:
             slug = host.split(".")[0] if host.endswith("teamtailor.com") else ""
@@ -9219,7 +9703,7 @@ class CareerPortalScanner:
         """
         seed = (target_row.get("careers_url") or "").strip()
         host = urlparse(seed).netloc
-        slug = (target_row.get("board_slug") or "").strip()
+        slug = provider_slug(target_row.get("board_slug"), seed, "icims")
         out = []
         for h in (slug, host):
             if h and "." in h and h not in out:
@@ -9250,6 +9734,8 @@ class CareerPortalScanner:
                 raw = self._http_fetch_with_retry(
                     f"https://{host}/api/jobs?page=1&limit=100"
                     "&sortBy=relevance&internal=false", headers)
+            except ScanCancelled:
+                raise
             except Exception:
                 continue
             if not raw.lstrip().startswith("{"):
@@ -9299,9 +9785,15 @@ class CareerPortalScanner:
                     "jd_text": _jd_plain(jd),
                     "extraction_method": "icims_api"})
             return out
-        jobs = _rows(first)
+        seen_urls = set()
+        jobs = []
+        for _r in _rows(first):
+            if _r["job_url"] not in seen_urls:
+                seen_urls.add(_r["job_url"])
+                jobs.append(_r)
         total = int(first.get("totalCount") or first.get("count") or len(jobs))
         page = 2
+        _icims_err = ""
         while len(jobs) < min(total, 2000) and page <= 25:
             if check_control(self.cancel_event, self.pause_event):
                 break
@@ -9310,12 +9802,25 @@ class CareerPortalScanner:
                     f"https://{api_host}/api/jobs?page={page}&limit=100"
                     "&sortBy=relevance&internal=false", headers)
                 batch = _rows(json.loads(raw))
-            except Exception:
+            except ScanCancelled:
+                raise
+            except Exception as exc:
+                _icims_err = f"{type(exc).__name__}"
                 break
             if not batch:
                 break
-            jobs.extend(batch)
+            fresh = 0
+            for _r in batch:
+                if _r["job_url"] not in seen_urls:
+                    seen_urls.add(_r["job_url"])
+                    jobs.append(_r)
+                    fresh += 1
+            if not fresh:
+                break
             page += 1
+        if _icims_err or (total and len(jobs) < total):
+            _why = f" ({_icims_err})" if _icims_err else ""
+            return jobs, f"icims API ({api_host}): {len(jobs)} of {total}; listing incomplete: truncated{_why}"
         return jobs, f"icims API ({api_host}): {len(jobs)} of {total}"
     def _fetch_eightfold_jobs(self, target_row):
         """Eightfold.ai talent-hub feed.
@@ -9331,10 +9836,23 @@ class CareerPortalScanner:
         headers = {"User-Agent": "Mozilla/5.0 Chrome/126 Safari/537.36",
                    "Accept": "application/json"}
         seed = (target_row.get("careers_url") or "").strip()
-        host = (target_row.get("board_slug") or "").strip() or urlparse(seed).netloc
-        parts = host.split(".")
-        domain = ".".join(parts[-2:]) if len(parts) >= 2 else host
-        jobs, start, total = [], 0, None
+        _seed_parsed = urlparse(seed)
+        host = provider_slug(target_row.get("board_slug"), seed, "eightfold") or _seed_parsed.netloc
+        _q_domain = (parse_qs(_seed_parsed.query).get("domain") or [""])[0].strip()
+        if _q_domain:
+            domain = _q_domain
+        elif host.lower().endswith(".eightfold.ai"):
+            _seed_host = (_seed_parsed.hostname or "").lower()
+            if _seed_host and not _seed_host.endswith(".eightfold.ai"):
+                _sp = _seed_host.split(".")
+                domain = ".".join(_sp[-2:]) if len(_sp) >= 2 else _seed_host
+            else:
+                domain = f"{host.split('.')[0]}.com"
+        else:
+            parts = host.split(".")
+            domain = ".".join(parts[-2:]) if len(parts) >= 2 else host
+        jobs, seen_urls, start, total = [], set(), 0, None
+        _ef_err = ""
         while start < 2000:
             if check_control(self.cancel_event, self.pause_event):
                 break
@@ -9342,10 +9860,13 @@ class CareerPortalScanner:
                    f"&start={start}&num=50&exclude_pills=true")
             try:
                 raw = self._http_fetch_with_retry(api, headers)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 if not jobs:
                     return [], (f"eightfold API unavailable "
                                 f"({type(exc).__name__}); falling back to DOM")
+                _ef_err = type(exc).__name__
                 break
             if not raw.lstrip().startswith("{"):
                 return [], "eightfold API returned non-JSON; falling back to DOM"
@@ -9364,6 +9885,7 @@ class CareerPortalScanner:
                     total = int(data.get("count") or 0)
                 except Exception:
                     total = 0
+            fresh = 0
             for it in positions:
                 if not isinstance(it, dict):
                     continue
@@ -9380,6 +9902,10 @@ class CareerPortalScanner:
                     if not pid:
                         continue
                     url = f"https://{host}/careers/job/{pid}"
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                fresh += 1
                 jobs.append({
                     "job_title": title,
                     "job_url": url,
@@ -9389,18 +9915,23 @@ class CareerPortalScanner:
                         it.get("type")) if x),
                     "jd_text": _jd_plain(str(it.get("job_description") or "")),
                     "extraction_method": "eightfold_api"})
-            if len(positions) < 50:
+            start += len(positions)
+            if total and start >= total:
                 break
-            start += 50
+            if not fresh:
+                break
         if not jobs:
             return [], "eightfold API returned no positions; falling back to DOM"
+        if _ef_err or (total and len(jobs) < total):
+            _why = f" ({_ef_err})" if _ef_err else ""
+            return jobs, f"eightfold API ({host}): {len(jobs)} of {total}; listing incomplete: truncated{_why}"
         return jobs, f"eightfold API ({host}): {len(jobs)}"
     def _fetch_oracle_jobs(self, target_row):
         """Oracle HCM (Fusion) recruiting REST feed used by Amex / Poste."""
         seed = (target_row.get("careers_url") or "").strip()
         p = urlparse(seed)
         m = re.search(r"/sites/([A-Za-z0-9_]+)", p.path)
-        site = m.group(1) if m else (target_row.get("board_slug") or "").strip()
+        site = m.group(1) if m else provider_slug(target_row.get("board_slug"), seed, "oracle")
         if not site:
             return [], "oracle API skipped: no site code in careers_url"
         headers = {"User-Agent": "Mozilla/5.0 Chrome/126 Safari/537.36",
@@ -9432,9 +9963,13 @@ class CareerPortalScanner:
                    f"&finder=findReqs;siteNumber={site},limit=200,offset={offset}")
             try:
                 raw = self._http_fetch_with_retry(api, headers)
+            except ScanCancelled:
+                raise
             except Exception as exc:
-                return [], (f"oracle API unavailable ({type(exc).__name__}); "
-                            "falling back to DOM")
+                if not jobs:
+                    return [], (f"oracle API unavailable ({type(exc).__name__}); "
+                                "falling back to DOM")
+                return jobs, f"oracle API: {len(jobs)}; listing incomplete: stopped mid-pagination ({type(exc).__name__})"
             if not raw.lstrip().startswith(("{", "[")):
                 return [], "oracle API returned non-JSON; falling back to DOM"
             data = json.loads(raw)
@@ -9452,6 +9987,8 @@ class CareerPortalScanner:
                         or len(set(ids)) != len(ids) or seen_ids.intersection(ids)):
                     return jobs, 'listing incomplete: Oracle duplicate or invalid requisition IDs'
                 seen_ids.update(ids)
+            elif total is None and isinstance(feed.get("TotalJobsCount"), int):
+                total = feed.get("TotalJobsCount")
             if not items:
                 break
             for it in items:
@@ -9459,6 +9996,10 @@ class CareerPortalScanner:
                 rid = str(it.get("Id") or "").strip()
                 if not title or not rid:
                     continue
+                if not vanity:
+                    if rid in seen_ids:
+                        continue
+                    seen_ids.add(rid)
                 jobs.append({
                     "job_title": title,
                     "job_url": f"{p.scheme}://{p.netloc}{p.path.rstrip('/').removesuffix('/jobs')}/job/{rid}",
@@ -9477,6 +10018,8 @@ class CareerPortalScanner:
             if total == 0:
                 return jobs, 'verified empty: Oracle public API reports zero requisitions'
             return jobs, f'Oracle public API: {len(jobs)} distinct requisitions reconciled'
+        if (total is not None and len(jobs) < total) or offset >= 2000:
+            return jobs, f"oracle API: {len(jobs)} of {total}; listing incomplete: offset cap or truncation"
         return jobs, f"oracle API: {len(jobs)}"
     def _fetch_bamboohr_jobs(self, target_row):
         """BambooHR public board. Mirrors ats_scanner.scan_bamboohr exactly.
@@ -9488,7 +10031,7 @@ class CareerPortalScanner:
         """
         url = (target_row.get("careers_url") or "").strip()
         host = urlparse(url).netloc
-        slug = (target_row.get("board_slug") or "").strip() or (host.split(".")[0] if host else "")
+        slug = provider_slug(target_row.get("board_slug"), url, "bamboohr") or (host.split(".")[0] if host else "")
         if not slug:
             return [], "bamboohr: no slug"
         headers = {
@@ -9568,8 +10111,8 @@ class CareerPortalScanner:
         Workday boards are the single slowest thing in a DOM crawl (every
         page is client-rendered), which is exactly why the API path matters.
         """
-        raw = (target_row.get("board_slug") or "").strip()
         seed_url = (target_row.get("careers_url") or "").strip()
+        raw = provider_slug(target_row.get("board_slug"), seed_url, "workday")
         host = tenant = site = ""
         if raw.count("|") == 2:
             host, tenant, site = [x.strip() for x in raw.split("|")]
@@ -9618,10 +10161,12 @@ class CareerPortalScanner:
                                 min(max(wait, 5.0), 120.0),
                                 self.cancel_event, self.pause_event):
                             raise ScanCancelled()
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 if not jobs:
                     raise
-                return jobs, f"workday API: {len(jobs)} (stopped: {type(exc).__name__})"
+                return jobs, f"workday API: {len(jobs)}; listing incomplete: stopped ({type(exc).__name__})"
             postings = data.get("jobPostings") or []
             if total is None:
                 total = data.get("total") or 0
@@ -9735,6 +10280,8 @@ class CareerPortalScanner:
                 ex.shutdown(wait=not _abandon, cancel_futures=True)
         for job in jobs:
             job.pop("_workday_detail", None)
+        if total and len(seen) < total:
+            return jobs, f"workday API: {len(jobs)} of {total} ({fetched} with JD text); listing incomplete: offset cap or truncation"
         return jobs, f"workday API: {len(jobs)} ({fetched} with JD text)"
     def _fetch_smartrecruiters_jobs(self, target_row):
         """SmartRecruiters public postings API (FIX W1-1c).
@@ -9743,7 +10290,7 @@ class CareerPortalScanner:
         Detail: .../postings/<id> -> jobAd.sections.*.text (HTML)
         Public URL: https://jobs.smartrecruiters.com/<slug>/<id>
         """
-        slug = (target_row.get("board_slug") or "").strip()
+        slug = provider_slug(target_row.get("board_slug"), target_row.get("careers_url"), "smartrecruiters")
         if not slug:
             m = re.search(r"smartrecruiters\.com/([A-Za-z0-9_.-]+)",
                           target_row.get("careers_url") or "")
@@ -9755,6 +10302,8 @@ class CareerPortalScanner:
         base = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings"
         jobs, seen, offset, total = [], set(), 0, None
         while offset < 2000:
+            if check_control(self.cancel_event, self.pause_event):
+                break
             data = json.loads(self._http_fetch_with_retry(
                 f"{base}?limit=100&offset={offset}", headers))
             content = data.get("content") or []
@@ -9799,6 +10348,8 @@ class CareerPortalScanner:
                 break
             try:
                 d = json.loads(self._http_fetch_with_retry(durl, headers))
+            except ScanCancelled:
+                raise
             except Exception:
                 continue
             sections = ((d or {}).get("jobAd") or {}).get("sections") or {}
@@ -9811,6 +10362,8 @@ class CareerPortalScanner:
                 fetched += 1
         for job in jobs:
             job.pop("_sr_detail", None)
+        if total and len(seen) < total:
+            return jobs, f"smartrecruiters API: {len(jobs)} of {total} ({fetched} with JD text); listing incomplete: offset cap or truncation"
         return jobs, f"smartrecruiters API: {len(jobs)} ({fetched} with JD text)"
     def _fetch_jobsinnetwork_jobs(self, target_row):
         """FIX P34 (2026-10-06): read a JobsinNetwork board from its own API.
@@ -9876,7 +10429,7 @@ class CareerPortalScanner:
             "Origin": f"https://{urlparse(seed_url).netloc}",
             "Referer": seed_url,
         }
-        jobs, page, total = [], 1, None
+        jobs, seen_urls, page, total = [], set(), 1, None
         while len(jobs) < per_company and page <= 60:
             if check_control(self.cancel_event, self.pause_event):
                 break
@@ -9889,11 +10442,14 @@ class CareerPortalScanner:
                 total = data.get("hydra:totalItems") or data.get("totalItems")
             if not members:
                 break
+            fresh = 0
             for it in members:
                 title = (it.get("title") or "").strip()
                 url = (it.get("view_url") or it.get("url") or "").strip()
-                if not title or not url:
+                if not title or not url or url in seen_urls:
                     continue
+                seen_urls.add(url)
+                fresh += 1
                 loc = it.get("location") or {}
                 # The feed mixes "Austria", "Wien" and a bare lowercase ISO
                 # code ("at") in the same field; a 2-letter code must be
@@ -9913,17 +10469,23 @@ class CareerPortalScanner:
                     ("remote" if str(it.get("remote_type") or "").lower()
                      not in ("", "no", "none") else ""),
                 ) if x)
+                plain_desc = _jd_plain(it.get("description") or "")
                 jobs.append({
                     "job_title": title,
                     "job_url": url,
                     "location_hint": place,
                     "card_context": ctx[:800],
-                    "jd_text": _jd_plain(it.get("description") or "")[:20000],
-                    "jd_truncated": len(_jd_plain(it.get("description") or "")) > 20000,
+                    "jd_text": plain_desc[:20000],
+                    "jd_truncated": len(plain_desc) > 20000,
                     "extraction_method": "jobsinnetwork_api",
                 })
+            if not fresh:
+                break
             page += 1
         with_text = sum(1 for j in jobs if j["jd_text"])
+        if total and len(jobs) < int(total):
+            return jobs, (f"jobsinnetwork API: {len(jobs)} of {total} "
+                          f"({with_text} with JD text); listing incomplete: cap reached")
         return jobs, (f"jobsinnetwork API: {len(jobs)} of {total} "
                       f"({with_text} with JD text)")
     # ── FIX P68 (2026-10-08): Avature had no adapter at all ────────────────
@@ -9942,20 +10504,46 @@ class CareerPortalScanner:
     # zero <item> elements, and `jobRecordsPerPage` is ignored (always 18), so
     # HTML rows walked via the paginationNextLink chain is the only route.
     _AVATURE_ROW_RE = re.compile(
-        r"<tr[^>]*class=\"[^\"]*card--box[^\"]*\"[^>]*>(.*?)</tr>",
+        r"<(tr|article|div)\b[^>]*class=\"[^\"]*(?:card--box|article--result)[^\"]*\"[^>]*>",
         re.S | re.I)
     _AVATURE_TITLE_RE = re.compile(
-        r"<h3[^>]*article__header__text__title[^>]*>\s*"
+        r"<h[234][^>]*article__header__text__title[^>]*>\s*"
         r"<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>", re.S | re.I)
     _AVATURE_LOC_RE = re.compile(
-        r"<strong>\s*Location\s*:?\s*</strong>\s*<span>(.*?)</span>",
+        r"<strong>\s*Location\s*:?\s*</strong>\s*<span>(.*?)</span>"
+        r"|<span[^>]*class=\"[^\"]*list-item-location[^\"]*\"[^>]*>(.*?)</span>"
+        r"|<li[^>]*class=\"[^\"]*list-item-(?:jobCountry|jobLocation|location)[^\"]*\"[^>]*>(.*?)</li>",
         re.S | re.I)
     _AVATURE_FIELD_RE = re.compile(
         r"<strong>\s*(Field of Interest|Industry)\s*:?\s*</strong>\s*"
         r"<span>(.*?)</span>", re.S | re.I)
     _AVATURE_NEXT_RE = re.compile(
-        r"class=\"[^\"]*paginationNextLink[^\"]*\"\s+href=\"([^\"]+)\"",
+        r"<a\b[^>]*class=\"[^\"]*paginationNextLink[^\"]*\"[^>]*href=\"([^\"]+)\""
+        r"|<a\b[^>]*href=\"([^\"]+)\"[^>]*class=\"[^\"]*paginationNextLink[^\"]*\"",
         re.S | re.I)
+    @classmethod
+    def _iter_avature_rows(cls, body):
+        """Yield each Avature result card's inner HTML, supporting nested <div> cards."""
+        if not body:
+            return
+        pos = 0
+        while True:
+            m = cls._AVATURE_ROW_RE.search(body, pos)
+            if not m:
+                break
+            tag = m.group(1).lower()
+            depth = 1
+            scan = re.compile(rf"(?is)<(/?){tag}\b[^>]*>")
+            end = len(body)
+            for t in scan.finditer(body, m.end()):
+                depth += -1 if t.group(1) else 1
+                if depth == 0:
+                    end = t.start()
+                    pos = t.end()
+                    break
+            else:
+                pos = end
+            yield body[m.end():end]
     @staticmethod
     def _avature_text(fragment):
         """'<span>Zaventem</span>' -> 'Zaventem' (tags out, entities decoded)."""
@@ -9971,18 +10559,20 @@ class CareerPortalScanner:
         headers = {"User-Agent": "Mozilla/5.0 Chrome/126 Safari/537.36",
                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
                    "Accept-Language": "en-GB,en;q=0.9"}
-        jobs, seen = [], set()
+        jobs, seen, seen_pages = [], set(), set()
         url = seed
         pages = 0
+        has_more = False
         cap = int(os.environ.get("PACKTOWORKEU_AVATURE_PAGES", "40") or 40)
         while url and pages < cap:
             if check_control(self.cancel_event, self.pause_event):
                 break
             check_cancelled(self.cancel_event)
+            seen_pages.add(url)
             pages += 1
             body = self._http_fetch_with_retry(url, headers, parse_json=False) or ""
             fresh = 0
-            for row in self._AVATURE_ROW_RE.findall(body):
+            for row in self._iter_avature_rows(body):
                 m = self._AVATURE_TITLE_RE.search(row)
                 if not m:
                     continue
@@ -9993,7 +10583,7 @@ class CareerPortalScanner:
                 seen.add(job_url)
                 fresh += 1
                 lm = self._AVATURE_LOC_RE.search(row)
-                loc = self._avature_text(lm.group(1)) if lm else ""
+                loc = self._avature_text(lm.group(1) or lm.group(2) or lm.group(3)) if lm else ""
                 # Each row carries the field grid TWICE (a desktop "list"
                 # variant and a mobile "card" variant), so the pairs are
                 # de-duplicated or the 400-char context budget is spent
@@ -10012,14 +10602,54 @@ class CareerPortalScanner:
             nm = self._AVATURE_NEXT_RE.search(body)
             if not nm or not fresh:
                 break
-            nxt = unescape(nm.group(1)).strip()
+            nxt = unescape(nm.group(1) or nm.group(2) or "").strip()
             if not nxt:
                 break
             nxt = urljoin(seed, nxt)
-            if nxt == url or nxt in seen:
+            if nxt == url or nxt in seen_pages:
+                break
+            if pages >= cap:
+                has_more = True
                 break
             url = nxt
+        if has_more:
+            return jobs, f"avature HTML: {len(jobs)} in {pages} page(s); listing incomplete: page cap {cap} reached"
         return jobs, f"avature HTML: {len(jobs)} in {pages} page(s)"
+    @staticmethod
+    def _normalize_provider_job(row):
+        """Normalize adapter aliases at the provider/orchestrator boundary.
+
+        Most adapters already use the scanner's ``job_title``/``job_url``
+        contract. A few (notably CSOD) return their native ``title``/``url``
+        fields; passing those through made a valid API batch look like rows
+        with an unknown title and blank URL, then incorrectly suppressed the
+        static/DOM fallback. Preserve every adapter-specific field while
+        filling only missing canonical names.
+        """
+        if not isinstance(row, dict):
+            try:
+                row = dict(row)
+            except Exception:
+                return None
+        normalized = dict(row)
+        aliases = {
+            "job_title": ("title", "jobTitle"),
+            "job_url": ("url", "jobUrl"),
+            "location_hint": ("location", "locationText", "locationsText"),
+            "extraction_method": ("method",),
+        }
+        for canonical, candidates in aliases.items():
+            if normalized.get(canonical) not in (None, ""):
+                continue
+            for alias in candidates:
+                value = normalized.get(alias)
+                if value not in (None, ""):
+                    normalized[canonical] = value
+                    break
+        if not normalized.get("extraction_method"):
+            normalized["extraction_method"] = "provider_api"
+        return normalized
+
     def _fetch_provider_jobs(self, target_row):
         """Provider APIs first. Returns (jobs, diagnostic)."""
         provider = (target_row.get("provider") or "auto").lower()
@@ -10055,33 +10685,52 @@ class CareerPortalScanner:
                 r"^(?:www\.)?jobsin[a-z]+\.com$", _host):
             try:
                 return self._fetch_jobsinnetwork_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], (f"jobsinnetwork API failed: "
                             f"{type(exc).__name__}: {exc}")
-        # FIX P68: Avature listing. Host-detected, exactly like jobsinnetwork
-        # above, so a `provider=auto` seed is covered without a seed edit.
-        if provider == "avature" or re.search(r"\.avature\.(?:net|com)$", _host):
+        # FIX P68: Avature listing. Host-detected or SearchJobs query detected,
+        # so custom-domain Avature boards (e.g. jobs.totalenergies.com) are
+        # covered without requiring a seed edit.
+        if (provider == "avature"
+                or re.search(r"\.avature\.(?:net|com)$", _host)
+                or bool(_SNIFF_AVATURE.search(seed))):
             try:
                 _av_jobs, _av_diag = self._fetch_avature_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 _av_jobs = []
                 _av_diag = f"avature listing failed: {type(exc).__name__}: {exc}"
             if _av_jobs:
                 return _av_jobs, _av_diag
-            # Zero rows: do NOT report a hard failure. The caller sets
-            # `provider_success = bool(api_jobs)` and only then falls back to
-            # the static-HTML and browser paths, so returning nothing is what
-            # lets a board that changed its markup still be crawled -- "no job
-            # should be missed at any cost". The diagnostic is carried forward
-            # as _provider_note so the scan log still says why.
             target_row = dict(target_row)
             target_row["_provider_note"] = _av_diag
+        # Cornerstone OnDemand (CSOD) public career-site JSON listing API
+        # (e.g. gmv.csod.com/ux/ats/careersite/4/home). Avoids fragile SPA
+        # hydration timeouts and reports an independent totalCount.
+        if (provider == "csod"
+                or self._CSOD_HOME_RE.match(seed or "")):
+            try:
+                _cs_jobs, _cs_diag = self._fetch_csod_jobs(target_row)
+            except ScanCancelled:
+                raise
+            except Exception as exc:
+                _cs_jobs = []
+                _cs_diag = f"csod API failed: {type(exc).__name__}: {exc}"
+            if _cs_jobs:
+                return _cs_jobs, _cs_diag
+            target_row = dict(target_row)
+            target_row["_provider_note"] = _cs_diag
         if provider in ("pam", "digitalrecruiters"):
             # Batch N phase 2a: custom adapters with own fetch/filter logic.
             try:
                 if provider == "pam":
                     return self._fetch_pam_jobs(target_row)
                 return self._fetch_digitalrecruiters_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"{provider} API failed: {type(exc).__name__}: {exc}"
         # FIX P0-10: adapters for providers named in the seed that previously
@@ -10090,37 +10739,51 @@ class CareerPortalScanner:
         if provider == "teamtailor":
             try:
                 return self._fetch_teamtailor_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"teamtailor API failed: {type(exc).__name__}: {exc}"
         if provider == "oracle":
             try:
                 return self._fetch_oracle_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"oracle API failed: {type(exc).__name__}: {exc}"
         if provider == "bamboohr":
             try:
                 return self._fetch_bamboohr_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"bamboohr API failed: {type(exc).__name__}: {exc}"
         if provider == "workday":
             try:
                 return self._fetch_workday_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"workday API failed: {type(exc).__name__}: {exc}"
         if provider == "smartrecruiters":
             try:
                 return self._fetch_smartrecruiters_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"smartrecruiters API failed: {type(exc).__name__}: {exc}"
         # FIX P19: two boards that used to log "adapter not configured".
         if provider == "icims":
             try:
                 return self._fetch_icims_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"icims API failed: {type(exc).__name__}: {exc}"
         if provider == "eightfold":
             try:
                 return self._fetch_eightfold_jobs(target_row)
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 return [], f"eightfold API failed: {type(exc).__name__}: {exc}"
         if not slug or provider not in {"greenhouse", "ashby", "lever", "personio", "recruitee", "workable"}:
@@ -10131,14 +10794,18 @@ class CareerPortalScanner:
                 return [], f"provider adapter not configured ({_note} board)"
             return [], "provider adapter not configured"
         try:
+            _seed_host = (urlparse(seed).hostname or "").lower()
             if provider == "greenhouse":
-                url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
+                _gh_api = "boards-api.eu.greenhouse.io" if ".eu.greenhouse.io" in _seed_host else "boards-api.greenhouse.io"
+                url = f"https://{_gh_api}/v1/boards/{slug}/jobs?content=true"
             elif provider == "ashby":
                 url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=false"
             elif provider == "lever":
-                url = f"https://api.lever.co/v0/postings/{slug}?mode=json"
+                _lv_api = "api.eu.lever.co" if ".eu.lever.co" in _seed_host else "api.lever.co"
+                url = f"https://{_lv_api}/v0/postings/{slug}?mode=json"
             elif provider == "personio":
-                url = f"https://{slug}.jobs.personio.de/xml?language=en"
+                _p_tld = "com" if _seed_host.endswith(".personio.com") else "de"
+                url = f"https://{slug}.jobs.personio.{_p_tld}/xml?language=en"
             elif provider == "workable":
                 url = f"https://www.workable.com/api/accounts/{slug}?details=true"
             else:
@@ -10152,16 +10819,23 @@ class CareerPortalScanner:
             if provider == "personio":
                 import xml.etree.ElementTree as ET
                 root = ET.fromstring(raw)
+                _p_tld = "com" if _seed_host.endswith(".personio.com") else "de"
                 for pos in root.findall(".//position"):
                     pid = (pos.findtext("id") or "").strip()
                     job_url = (pos.findtext("jobUrl") or "").strip()
                     if not job_url and pid:
-                        job_url = f"https://{slug}.jobs.personio.de/job/{pid}"
+                        job_url = f"https://{slug}.jobs.personio.{_p_tld}/job/{pid}"
+                    _p_desc_parts = [
+                        (jd.findtext("value") or "").strip()
+                        for jd in pos.findall(".//jobDescription")
+                        if (jd.findtext("value") or "").strip()
+                    ]
                     jobs.append({
                         "job_title": (pos.findtext("name") or "").strip(),
                         "job_url": job_url,
                         "location_hint": (pos.findtext("office") or "").strip(),
                         "card_context": " | ".join(filter(None, [pos.findtext("department"), pos.findtext("employmentType"), pos.findtext("schedule")])),
+                        "jd_text": _jd_plain(" ".join(_p_desc_parts)) if _p_desc_parts else "",
                         "extraction_method": "personio_api",
                     })
                 return jobs, f"personio API: {len(jobs)}"
@@ -10192,12 +10866,16 @@ class CareerPortalScanner:
                     jobs.append({"job_title": it.get("text") or "", "job_url": it.get("hostedUrl") or "", "location_hint": str(loc), "card_context": " | ".join(filter(None, [cats.get("team"), cats.get("commitment"), it.get("workplaceType")])), "jd_text": _jd_plain(it.get("descriptionPlain") or it.get("description")), "listing_revision": observed_revision(it), "extraction_method": "lever_api"})
             elif provider == "recruitee":
                 for it in data.get("offers") or []:
-                    jobs.append({"job_title": it.get("title") or "", "job_url": it.get("careers_url") or "", "location_hint": it.get("location") or "", "card_context": it.get("department") or "", "jd_text": _jd_plain(it.get("description") or it.get("requirements")), "listing_revision": observed_revision(it), "extraction_method": "recruitee_api"})
+                    _rec_body = " ".join(p for p in (it.get("description") or "", it.get("requirements") or "") if p)
+                    jobs.append({"job_title": it.get("title") or "", "job_url": it.get("careers_url") or "", "location_hint": it.get("location") or "", "card_context": it.get("department") or "", "jd_text": _jd_plain(_rec_body), "listing_revision": observed_revision(it), "extraction_method": "recruitee_api"})
             elif provider == "workable":
                 for it in data.get("jobs") or []:
                     loc = ", ".join(filter(None, [it.get("city") or "", it.get("country") or ""]))
-                    jobs.append({"job_title": it.get("title") or "", "job_url": it.get("url") or "", "location_hint": loc, "card_context": " | ".join(filter(None, [it.get("department"), it.get("employment_type")])), "jd_text": _jd_plain(it.get("description")), "listing_revision": observed_revision(it), "extraction_method": "workable_api"})
+                    _wk_body = " ".join(p for p in (it.get("description") or "", it.get("requirements") or "", it.get("benefits") or "") if p)
+                    jobs.append({"job_title": it.get("title") or "", "job_url": it.get("url") or it.get("shortlink") or "", "location_hint": loc, "card_context": " | ".join(filter(None, [it.get("department"), it.get("employment_type")])), "jd_text": _jd_plain(_wk_body), "listing_revision": observed_revision(it), "extraction_method": "workable_api"})
             return jobs, f"{provider} API: {len(jobs)}"
+        except ScanCancelled:
+            raise
         except Exception as exc:
             return [], f"{provider} API failed: {type(exc).__name__}: {exc}"
     def extract_visible_jobs(self, target):
@@ -11443,8 +12121,19 @@ class CareerPortalScanner:
         # FIX P35: rows that need a LOCATION but not a verdict. They ride the
         # same fetch, under their own budget so they can never starve the
         # scope queue, and they are resolved last.
+        # On scope_policy in ('global', 'seed_url') with detail_scan=True,
+        # country is already guaranteed (0 rows can be quarantined) and
+        # _run_detail_pipeline fetches these exact URLs to populate Location +
+        # Experience + Visa in one pass; running P35 loc_only in scope_http
+        # first burns 600-900s of the shared detail budget on slow boards.
         loc_only = [rec for rec in company_jobs.values()
                     if rec.get("_loc_pending") and not rec.get("_scope_pending")]
+        _scope_pol = (target_row.get("scope_policy") or "global").strip().lower()
+        _cancelled = self.cancel_event is not None and self.cancel_event.is_set()
+        if _scope_pol in ("global", "seed_url") and self.detail_scan and loc_only and not _cancelled:
+            for _r in loc_only:
+                _r.pop("_loc_pending", None)
+            loc_only = []
         # (2026-11-17) Place-only rows are never pending -- they HAVE a
         # location -- yet their country may be stated only in the job's
         # own Workday URL ("Santa Clara" from /job/US-CA-Santa-Clara,
@@ -12583,6 +13272,36 @@ class CareerPortalScanner:
         return ""
 
     def _remember_detail_html(self,url,html,transport="parsed response",status=0,final_url=None):
+        from packtoworkeu.scanning.career.published_detail import capture as published_capture
+        def published_fetch(endpoint):
+            parsed = urlparse(endpoint)
+            driver = (parsed.scheme == 'https' and parsed.hostname == 'fivetran-com.s3.amazonaws.com'
+                      and parsed.path == '/js/scripts.js')
+            if not driver:
+                return self._cxs_fetch(endpoint)
+            # Cache only the published static driver, never a job response.
+            with self._detail_host_lock:
+                cached = getattr(self, '_published_driver_cache', {}).get(endpoint)
+            if cached is not None:
+                return cached
+            content = self._cxs_fetch(endpoint)
+            with self._detail_host_lock:
+                if not hasattr(self, '_published_driver_cache'):
+                    self._published_driver_cache = {}
+                if len(self._published_driver_cache) < 8:
+                    self._published_driver_cache[endpoint] = content
+            return content
+        try:
+            published = published_capture(url, final_url or url, html, published_fetch)
+        except ScanCancelled:
+            raise
+        except Exception:
+            published = None  # Keep the normal bounded parser/fallback available.
+        if published:
+            self.store_captured_jd(url, published[0], authoritative=True, primary_proven=True)
+            self._detail_state.put(url, published, metadata={'listing':False,'titles':[]})
+            self._detail_state.observe(url, published[0], transport=transport, status=status)
+            return published
         from packtoworkeu.scanning.career.italian_paged import unicredit_id, unicredit_detail
         if unicredit_id(url):
             proven = unicredit_detail(url, final_url or url, html)
@@ -12656,7 +13375,7 @@ class CareerPortalScanner:
         if result[0] and not listing:
             from packtoworkeu.core.session_details import parse_detail
             from packtoworkeu.core.saved_details import remember_capture
-            proven = parse_detail(html,url,url,self)
+            proven = parse_detail(html, url, final_url or url, self)
             if proven.status == 'readable' and normalize_jd_text(result[0]) == proven.text:
                 remember_capture(self,url,result[0])
         if getattr(self, '_http_schedule', None) is not None:
@@ -12742,57 +13461,198 @@ class CareerPortalScanner:
             return f"{loc}, {site}", f"{source}+site"
         return loc, source
     def _location_in_target_country(self, text, target_row):
-        """FIX P39 (2026-10-06): keep a multi-country posting's TARGET site.
-        Bending Spoons advertises one role in several offices:
-            "Milan (Italy), London (UK), Madrid (Spain), or Warsaw (Poland)"
-        The collapse to a single value picked the LAST entry -- Job Location
-        was written as "Poland", "UK" or (once the word "or" appeared)
-        "Unknown" -- and the row was then quarantined as outside Italy. In
-        run 20261006T211320 that cost 40 rows at the single most
-        sponsorship-relevant employer in the Italian seed, every one of which
-        names Milan explicitly.
-        When a posting offers several COUNTRIES and one of them is the seed's
-        target, that is the site the seed is asking about, so it is the one
-        reported. Returns "" for anything that is not genuinely
-        multi-country, so single-site strings ("Milan, MI, ITA") and
-        same-country lists (handled by _multisite_same_country) are
-        untouched.
+        """Select the target-country site from an explicit multi-country list.
+
+        Keep the established ``City (Country)`` form and also accept clear
+        card/API lists separated by semicolons, pipes, slashes, ``or``, or
+        comma-delimited city/country pairs. A target is selected only when at
+        least two DISTINCT country labels are explicit/resolved in the same
+        list. Bare cities, ambiguous labels, a single address, and same-country
+        lists remain untouched.
         """
         target = (target_row.get("target_country") or "").strip()
         if not target or target.casefold() == "global":
             return ""
-        raw = re.sub(r"\s+", " ", str(text or "")).strip()
+        raw = str(text or "").strip()
         if not raw or len(raw) > 300:
             return ""
-        # Only the explicit "City (Country)" list form. A bare comma split
-        # would tear "Milan, MI, ITA" into pieces and lose its country.
-        pairs = re.findall(
-            r"([A-ZÀ-Þ][\w'’\-\. ]{1,30}?)\s*\(([^)]{2,30})\)", raw)
-        if len(pairs) < 2:
-            return ""
-        parsed, countries = [], set()
-        for city, country in pairs:
-            got = self.extract_location(
-                f"{city.strip(' ,')}, {country.strip()}")
-            if got == "Not Specified":
-                continue
-            parsed.append(got)
-            name = ""
-            if country_from_location is not None:
-                try:
-                    name = (country_from_location(got) or "").strip()
-                except Exception:
-                    name = ""
-            name = name or (self._supplementary_country(got) or "")
-            if name:
-                countries.add(name.casefold())
-        # Two or more DISTINCT countries is what makes this a choice of
-        # sites rather than one place written out in full.
+
+        # Country names are matched as complete location components, not by
+        # substring. Exclude labels that are also commonly used for regions or
+        # places: without more evidence they must not create a second country.
+        ambiguous = {
+            "georgia", "jordan", "turkey", "niger", "chad", "mali", "togo",
+            "guinea", "gambia", "cameroon", "bahamas", "samoa", "palau",
+            "tuvalu", "niue", "guam",
+        }
+        country_aliases = {}
+        for alias, country in self._W3_COUNTRY_ALIASES.items():
+            normalized = self._w3_norm(alias)
+            if normalized and normalized not in ambiguous:
+                country_aliases.setdefault(normalized, country)
+        try:
+            from packtoworkeu.core.location_country import COUNTRY_NAMES
+            for alias, country in COUNTRY_NAMES.items():
+                normalized = self._w3_norm(alias)
+                if normalized and normalized not in ambiguous:
+                    country_aliases.setdefault(normalized, country)
+        except Exception:
+            pass
+        # These widely used non-ISO spellings are unambiguous as standalone
+        # country components. Other two-letter codes are intentionally not
+        # accepted here (e.g. CA, DE, IN can be states/provinces).
+        country_aliases.update({
+            "gb": "United Kingdom", "u k": "United Kingdom",
+            "us": "United States", "u s": "United States",
+            "uae": "United Arab Emirates", "u a e": "United Arab Emirates",
+        })
+
+        def country_component(value):
+            normalized = self._w3_norm(value)
+            if not normalized or normalized in ambiguous:
+                return ""
+            return country_aliases.get(normalized, "")
+
+        def build_site(city, country_label, position, allow_resolver=False):
+            city = re.sub(r"\s+", " ", str(city or "")).strip(" \t,;|/-")
+            country_label = str(country_label or "").strip(" \t,;|/-")
+            if not city or not country_label:
+                return None
+            canonical = country_component(country_label)
+            candidate = self.extract_location(f"{city}, {canonical or country_label}")
+            ambiguous_label = self._w3_norm(country_label) in ambiguous
+            if allow_resolver and not canonical and not ambiguous_label:
+                canonical = self._resolve_country(candidate) or self._resolve_country(country_label)
+            if not canonical:
+                return None
+            resolved = self._resolve_country(candidate) if candidate != "Not Specified" else ""
+            if resolved and resolved.casefold() != canonical.casefold():
+                # Do not keep a city/subdivision interpretation that conflicts
+                # with the explicit country component; the country remains
+                # evidenced, but the incompatible city is not.
+                candidate = canonical
+            elif candidate in {"", "Not Specified", "Unknown"} or not resolved:
+                # Preserve explicit source data even when this scanner's city
+                # gazetteer cannot normalize it. The country itself is known.
+                candidate = f"{city}, {canonical}"
+            return position, candidate, canonical
+
+        def comma_sites(value, offset):
+            """Read one or more ``City, Country`` pairs without guessing codes."""
+            result = []
+            city_parts = []
+            city_start = None
+            for token in re.finditer(r"[^,，]+", value):
+                part = token.group().strip()
+                if not part:
+                    continue
+                canonical = country_component(part)
+                if canonical:
+                    if city_parts:
+                        site = build_site(
+                            ", ".join(city_parts), part,
+                            offset + (city_start if city_start is not None else token.start()),
+                        )
+                        if site:
+                            result.append(site)
+                    city_parts = []
+                    city_start = None
+                else:
+                    if city_start is None:
+                        city_start = token.start()
+                    city_parts.append(part)
+            return result
+
+        def parse_chunk(value, offset):
+            """Parse location items in a single separator-delimited chunk."""
+            result = []
+            paren_pair = re.compile(
+                r"(?P<city>[^,;|/()]+?)\s*\(\s*(?P<country>[^()]+?)\s*\)")
+            matches = list(paren_pair.finditer(value))
+            for match in matches:
+                site = build_site(
+                    match.group("city"), match.group("country"),
+                    offset + match.start(), allow_resolver=True,
+                )
+                if site:
+                    result.append(site)
+            # Keep string offsets stable so candidates on either side of a
+            # parenthetical item retain their original order.
+            remaining = paren_pair.sub(lambda match: " " * len(match.group(0)), value)
+
+            slash_matches = list(re.finditer(r"\s*/\s*", remaining))
+            if slash_matches:
+                pieces, starts = [], []
+                begin = 0
+                for slash in slash_matches:
+                    pieces.append(remaining[begin:slash.start()])
+                    starts.append(begin)
+                    begin = slash.end()
+                pieces.append(remaining[begin:])
+                starts.append(begin)
+                split_sites = [
+                    comma_sites(piece, offset + start)
+                    for piece, start in zip(pieces, starts)
+                ]
+                parsed_pieces = [site for group in split_sites for site in group]
+                # Two independently parsed sides make '/' a list separator;
+                # otherwise it may be the observed ``City / Country`` form.
+                if sum(bool(group) for group in split_sites) >= 2:
+                    result.extend(parsed_pieces)
+                    return result
+
+            result.extend(comma_sites(remaining, offset))
+            if slash_matches:
+                parts = [part.strip() for part in re.split(r"\s*/\s*", remaining)]
+                if len(parts) >= 2:
+                    country = country_component(parts[-1])
+                    if country:
+                        city = " / ".join(parts[:-1])
+                        site = build_site(city, parts[-1], offset)
+                        if site:
+                            result.append(site)
+            if not result:
+                dash = re.fullmatch(
+                    r"\s*(?P<city>.+?)\s+[-–—]\s+(?P<country>[^–—]+?)\s*",
+                    remaining,
+                )
+                if dash and country_component(dash.group("country")):
+                    site = build_site(
+                        dash.group("city"), dash.group("country"), offset + dash.start("city"),
+                    )
+                    if site:
+                        result.append(site)
+            return result
+
+        # Semicolons/pipes/newlines and the ordinary word "or" are strong
+        # list boundaries. Do not split on "and": it appears inside valid
+        # country names such as Trinidad and Tobago.
+        separator = re.compile(r"[\r\n;|•]+|\s+\bor\b\s+", re.IGNORECASE)
+        chunks = []
+        start = 0
+        for match in separator.finditer(raw):
+            chunks.append((raw[start:match.start()], start))
+            start = match.end()
+        chunks.append((raw[start:], start))
+
+        parsed = []
+        for chunk, offset in chunks:
+            parsed.extend(parse_chunk(chunk, offset))
+
+        # Deduplicate candidates discovered through both parentheses and a
+        # surrounding delimiter, while keeping their source order.
+        unique = {}
+        for position, location, country in parsed:
+            key = (self._norm(location), country.casefold())
+            if key and key not in unique:
+                unique[key] = (position, location, country)
+        parsed = sorted(unique.values(), key=lambda item: item[0])
+        countries = {country.casefold() for _, _, country in parsed}
         if len(countries) < 2:
             return ""
-        for got in parsed:
-            if self._scope_country_match(target, got, "", ""):
-                return got
+        for _, location, _country in parsed:
+            if self._scope_country_match(target, location, "", ""):
+                return location
         return ""
     def _location_from_title_text(self, title):
         """FIX P40 (2026-10-06): the branch named inside a store job's title.
@@ -13069,8 +13929,11 @@ class CareerPortalScanner:
                     circuit['probing'] = False
 
     def _note_detail_http_success(self, url):
+        lock = getattr(self, "_detail_host_lock", None)
+        if lock is None:
+            return
         host = (urlparse(url).hostname or "").lower()
-        with self._detail_host_lock:
+        with lock:
             self._detail_host_failures.pop(host, None)
             self._detail_transport_circuits.pop(host, None)
 
@@ -13120,7 +13983,11 @@ class CareerPortalScanner:
                 if self._detail_host_unavailable(url):
                     state.count(url, 'host_breaker_deferred')
                     if allow_browser and self._detail_can_browser(url):
-                        return self._fetch_jd_text_browser(url, timeout_ms) or ('', '', '')
+                        rendered = self._fetch_jd_text_browser(url, timeout_ms) or ('', '', '')
+                        if rendered and rendered[0]:
+                            state.put(url, rendered)
+                            _jd_cache().put(url, rendered)
+                        return rendered
                     return '', '', ''
                 if self._detail_url_blocked(url):
                     state.count(url,'blocked')
@@ -13133,6 +14000,13 @@ class CareerPortalScanner:
                 if remaining_time is not None:
                     budget_deadline = time.monotonic() + remaining_time
                     admission_deadline = min(admission_deadline, budget_deadline) if admission_deadline is not None else budget_deadline
+                _uncached_fn = getattr(self, "_fetch_jd_text_uncached")
+                _use_split_fetch = (
+                    getattr(_uncached_fn, "__func__", None)
+                    is CareerPortalScanner._fetch_jd_text_uncached
+                )
+                _raw_http_payload = None
+                result = ('', '', '')
                 with self._http_schedule.slot(url, self.cancel_event, self.pause_event,
                         admission_deadline,
                         blocked=lambda: self._detail_host_unavailable(url) or self._detail_url_blocked(url),
@@ -13156,9 +14030,17 @@ class CareerPortalScanner:
                         if not state.reserve(url,self.config,retry=_retry_rate_limit):
                             return '', '', ''
                         self._detail_count = state.total
-                        result = self._fetch_jd_text_uncached(url) or ('', '', '')
+                        if _use_split_fetch:
+                            result, _raw_http_payload = self._fetch_jd_wire_only(url)
+                        else:
+                            result = self._fetch_jd_text_uncached(url) or ('', '', '')
                     finally:
                         self._release_detail_http_probe(url)
+                # Parse generic HTML OUTSIDE HttpSchedule.slot so CPU HTML
+                # parsing runs in parallel across workers without blocking
+                # per-host/global HTTP wire slots.
+                if _raw_http_payload is not None:
+                    result = self._parse_jd_wire_payload(url, *_raw_http_payload) or ('', '', '')
                 state.put(url,result)
                 if need_metadata and state.get_metadata(url) is None:
                     state.put(url,result,metadata={'titles':[],'listing':False})
@@ -13195,9 +14077,9 @@ class CareerPortalScanner:
         if self._detail_host_unavailable(url, browser=True) or self._detail_url_blocked(url):
             return False
         try:
-            global_cap = max(0,int(os.environ.get('PACKTOWORKEU_JD_BROWSER_MAX') or 40))
+            global_cap = max(0,int(os.environ.get('PACKTOWORKEU_JD_BROWSER_MAX') or 400))
         except ValueError:
-            global_cap = 40
+            global_cap = 400
         return (self._jd_browser_used<global_cap and
                 self._detail_state.allowed(url,self.config,browser=True))
 
@@ -13237,7 +14119,18 @@ class CareerPortalScanner:
             if page._last_nav_status == 429:
                 headers = getattr(response, 'headers', {}) or {}
                 self._http_schedule.defer(url, headers.get('retry-after') or headers.get('Retry-After'))
-            page.wait_for_timeout(700)
+            # Wait up to 4.5s for SPA job bodies (e.g. Cornerstone/CSOD, Angular)
+            # to hydrate while finishing immediately on already-rendered pages.
+            try:
+                if callable(getattr(page, 'wait_for_function', None)):
+                    page.wait_for_function(
+                        "() => ((document.body && document.body.innerText) || '').trim().length >= 300",
+                        timeout=min(4500, max(700, timeout_ms // 3)),
+                    )
+                else:
+                    page.wait_for_timeout(700)
+            except Exception:
+                pass
             _block = self._observe_detail_access(page,url)
             if _block:
                 self._note_detail_failure(url,_block,blocked=True,transport='browser',status=page._last_nav_status,title=str((getattr(page,'_ss_current_detail_snapshot',None)or{}).get('title')or''))
@@ -13275,7 +14168,7 @@ class CareerPortalScanner:
         host = (p.hostname or '').lower()
         if host.endswith('.oraclecloud.com'):
             pattern = r'/hcmUI/CandidateExperience/[\w-]+/sites/([\w-]+)/job/((?:\d+|IRC\d+))/?'
-        elif host in {'jobs.eni.com','carriere.posteitaliane.it'}:
+        elif host in {'jobs.eni.com','carriere.posteitaliane.it','careers.americanexpress.com'}:
             # These official vanity domains publish Oracle Candidate Experience
             # routes. Keep the same HTTPS origin and exact requisition ID.
             pattern = r'/[\w-]+/sites/([\w-]+)/job/((?:\d+|IRC\d+))/?'
@@ -13323,6 +14216,7 @@ class CareerPortalScanner:
             self._note_detail_failure(url, block or f'Oracle detail failed ({type(exc).__name__})',
                                       blocked=bool(block), **getattr(exc,'response_evidence',{}))
             return '', '', ''
+        self._note_detail_http_success(url)
         item = matches[0]; loc = str(item.get('PrimaryLocation') or '').strip()
         fields = []; has_description = False
         for key in ('ExternalDescriptionStr','ExternalResponsibilitiesStr','ExternalQualificationsStr'):
@@ -13361,12 +14255,14 @@ class CareerPortalScanner:
             if getattr(exc, 'code', None) == 429:
                 self._http_schedule.defer(url, (getattr(exc, 'headers', None) or {}).get('Retry-After'))
             code = getattr(exc, "code", None)
-            _block = http_error_reason(exc)
+            _block = http_error_reason(exc, subject='detail')
             self._note_detail_failure(url,_block or f"provider detail fetch failed ({code or type(exc).__name__})",blocked=bool(_block),**getattr(exc,'response_evidence',{}))
             return ("", "", "")
+        self._note_detail_http_success(url)
         info = (data or {}).get("jobPostingInfo") or {}
         desc_html = info.get("jobDescription") or ""
         if not isinstance(desc_html, str) or not desc_html.strip():
+            self._detail_state.observe(url, '', transport='provider', reason='empty Workday CXS jobDescription')
             return ("", "", "")
         # Block tags become line breaks so list items keep their boundaries
         # (same rule as the ATS Workday adapter).
@@ -13375,46 +14271,95 @@ class CareerPortalScanner:
         _txt = re.sub(r"<[^>]+>", " ", _txt)
         _txt = "\n".join(" ".join(ln.split()) for ln in _txt.split("\n"))
         full_description = normalize_jd_text(_txt)
-        desc = full_description[:8000]
-        if len(full_description) <= 8000:
+        desc = full_description[:32000]
+        if len(full_description) <= 32000:
             from packtoworkeu.core.saved_details import remember_capture
             remember_capture(self,url,desc)
         loc = str(info.get("location") or "").strip()
         self._detail_state.observe(url,desc,transport='provider')
         self._detail_state.put(url,(desc,loc,''),metadata={'titles':[str(info.get('title') or '')],'listing':False})
         return (desc, loc, "")
+    @staticmethod
+    def _is_transient_http_error(exc):
+        """True only for retryable transport glitches, never 4xx/walls/cancel."""
+        if isinstance(exc, (ScanCancelled, BlockedResponseError)):
+            return False
+        if isinstance(exc, urllib.error.HTTPError):
+            return getattr(exc, "code", None) in (502, 503, 504)
+        return isinstance(exc, (
+            TimeoutError, socket.timeout,
+            http.client.IncompleteRead, http.client.RemoteDisconnected,
+            http.client.BadStatusLine,
+            ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+            urllib.error.URLError,
+        ))
+
     def _cxs_fetch(self, url):
-        req = urllib.request.Request(url, headers={
+        req = urllib.request.Request(_ascii_request_url(url), headers={
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                           "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
             "Accept": "application/json",
         })
-        with urllib.request.urlopen(req, timeout=12, context=tls_context(url)) as resp:
-            text=resp.read().decode("utf-8", "replace")
-        reason=challenge_reason(text,subject='detail')
-        if reason:raise BlockedResponseError(reason,**response_metadata(text,status=getattr(resp,"status",0)))
-        return text
-    def _fetch_jd_text_uncached(self, url):
+        last_exc = None
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=12, context=tls_context(url)) as resp:
+                    text = resp.read().decode("utf-8", "replace")
+                reason = challenge_reason(text, subject='detail')
+                if reason:
+                    raise BlockedResponseError(reason, **response_metadata(text, status=getattr(resp, "status", 0)))
+                return text
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0 and self._is_transient_http_error(exc):
+                    check_cancelled(self.cancel_event)
+                    time.sleep(0.4)
+                    check_cancelled(self.cancel_event)
+                    continue
+                raise
+        raise last_exc
+    def _fetch_jd_wire_only(self, url):
+        """Network phase of uncached detail fetch.
+        Returns (result, None) when handled by a structured provider API or on
+        wire error, or (('', '', ''), (final_url, html, http_status)) when HTML
+        was downloaded and should be parsed outside HttpSchedule.slot.
+        """
         route = self._oracle_detail_route(url)
         if route:
-            return self._oracle_jd(url,route)
+            return self._oracle_jd(url, route), None
         _wk = self._workable_jd(url)
         if _wk is not None:
-            return _wk
+            return _wk, None
         _wd = self._workday_jd(url)
         if _wd is not None:
-            return _wd
+            return _wd, None
+        _csod = self._csod_jd(url)
+        if _csod is not None:
+            return _csod, None
+        _tmt = self._tyomarkkinatori_jd(url)
+        if _tmt is not None:
+            return _tmt, None
         _wire_t0 = time.monotonic()
         try:
-            req = urllib.request.Request(url, headers={
+            req = urllib.request.Request(_ascii_request_url(url), headers={
                 "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                                "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"),
                 "Accept": "text/html,application/xhtml+xml,*/*",
             })
-            with urllib.request.urlopen(req, timeout=8, context=tls_context(url)) as resp:
-                final_url = resp.geturl() if callable(getattr(resp,'geturl',None)) else ''
-                html = resp.read(2_000_000).decode("utf-8", "replace")
-                _http_status=getattr(resp,"status",0) or 0
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req, timeout=12, context=tls_context(url)) as resp:
+                        final_url = resp.geturl() if callable(getattr(resp,'geturl',None)) else ''
+                        html = resp.read(2_000_000).decode("utf-8", "replace")
+                        _http_status=getattr(resp,"status",0) or 0
+                    break
+                except Exception as exc:
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        check_cancelled(self.cancel_event)
+                        continue
+                    raise
         except ScanCancelled:
             raise
         except Exception as exc:
@@ -13427,17 +14372,17 @@ class CareerPortalScanner:
             else:
                 self._note_detail_failure(url, f"HTTP fetch failed ({_code or type(exc).__name__}): {str(exc)[:350]}",
                     transport='http', status=_code or 0)
-            return "", "", ""
+            return ("", "", ""), None
         finally:
             self._http_schedule.note('generic_wire_seconds', time.monotonic()-_wire_t0,
                 scope=self._detail_state.owner(url),phase=getattr(self._tls,'detail_stage','other'))
+        return ("", "", ""), (final_url, html, _http_status)
+
+    def _parse_jd_wire_payload(self, url, final_url, html, _http_status):
+        """CPU/parse phase of a downloaded generic detail HTML page."""
         if _raw_html_is_bot_challenge(html):
             self._note_detail_failure(url, challenge_reason(html,subject='detail'), blocked=True,**response_metadata(html,status=_http_status))
             return "", "", ""
-        # FIX P66 (B1): parsing split out of the fetch so it can be
-        # exercised offline -- the body-text fallback is the only thing
-        # standing between 81% of rows and a sponsorship verdict, and a
-        # network-only code path cannot be pinned by the battery.
         self._note_detail_http_success(url)
         from packtoworkeu.scanning.career.large_boards import proven_detail
         result = proven_detail(url,final_url,html)
@@ -13447,6 +14392,390 @@ class CareerPortalScanner:
             self._detail_state.put(url,result,metadata={'listing':False,'titles':[]})
             return result
         return self._remember_detail_html(url,html,transport="http",status=_http_status,final_url=final_url)
+
+    _CSOD_HOME_RE = re.compile(
+        r"^https://([A-Za-z0-9-]+\.csod\.com)/ux/ats/careersite/(\d+)/home\b", re.I)
+    _CSOD_JOB_RE = re.compile(
+        r"^https://([A-Za-z0-9-]+\.csod\.com)/ux/ats/careersite/(\d+)/home/requisition/(\d+)", re.I)
+    _TYOMARKKINATORI_JOB_RE = re.compile(
+        r"^https://(?:www\.)?tyomarkkinatori\.fi/(?:en|fi|sv)/[^?#]*/vacancies/"
+        r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)", re.I)
+
+    def _fetch_csod_jobs(self, target_row):
+        """Fetch listings from a Cornerstone OnDemand (CSOD) career site JSON API."""
+        seed = (target_row.get("careers_url") or "").strip()
+        m = self._CSOD_HOME_RE.match(seed)
+        if not m:
+            return [], "csod: seed URL did not match career-site home pattern"
+        host, site_str = m.group(1), m.group(2)
+        site_id = int(site_str)
+        ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+        req = urllib.request.Request(_ascii_request_url(seed), headers={
+            "User-Agent": ua, "Accept": "text/html,application/xhtml+xml,*/*",
+        })
+        with urllib.request.urlopen(req, timeout=15, context=tls_context(seed)) as resp:
+            shell = resp.read(500_000).decode("utf-8", "replace")
+        reason = challenge_reason(shell, subject="listing")
+        if reason:
+            raise BlockedResponseError(reason, **response_metadata(shell, status=getattr(resp, "status", 0)))
+        m_ctx = re.search(r"csod\.context\s*=\s*(\{.*?\});\s*</script>", shell, re.S)
+        if not m_ctx:
+            return [], "csod: csod.context missing from shell HTML"
+        ctx = json.loads(m_ctx.group(1))
+        tok = str(ctx.get("token") or "").strip()
+        cloud = str((ctx.get("endpoints") or {}).get("cloud") or "").rstrip("/")
+        if not tok or not cloud:
+            return [], "csod: missing guest token or cloud endpoint"
+        cid = int(ctx.get("cultureID") or 1)
+        culture_name = str(ctx.get("cultureName") or "en-US")
+        corp = str(ctx.get("corp") or host.split(".")[0])
+        lock = getattr(self, "_detail_host_lock", None)
+        if lock is not None:
+            with lock:
+                if not hasattr(self, "_csod_tokens"):
+                    self._csod_tokens = {}
+                self._csod_tokens[(host.lower(), site_str)] = (tok, cid)
+
+        api = f"{cloud}/rec-job-search/external/jobs"
+        jobs, seen = [], set()
+        total_count = None
+        page_size = 50
+        max_pages = 40
+        deadline = time.monotonic() + float(getattr(self.config, "LIST_TIME_BUDGET_SEC", 1500) or 1500)
+        for page in range(1, max_pages + 1):
+            check_cancelled(self.cancel_event)
+            if time.monotonic() >= deadline:
+                break
+            payload = {
+                "careerSiteId": site_id,
+                "careerSitePageId": site_id,
+                "pageNumber": page,
+                "pageSize": page_size,
+                "cultureId": cid,
+                "cultureName": culture_name,
+                "searchText": "",
+                "states": [],
+                "countryCodes": [],
+                "cities": [],
+                "placeID": "",
+                "radius": None,
+                "postingsWithinDays": None,
+                "customFieldCheckboxKeys": [],
+                "customFieldDropdowns": [],
+                "customFieldRadios": [],
+            }
+            req_p = urllib.request.Request(
+                _ascii_request_url(api),
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "User-Agent": ua,
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {tok}",
+                    "Origin": f"https://{host}",
+                    "Referer": seed,
+                },
+                method="POST",
+            )
+            data = None
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req_p, timeout=15, context=tls_context(api)) as resp:
+                        raw = resp.read(4_000_000).decode("utf-8", "replace")
+                    data = json.loads(raw)
+                    break
+                except Exception as exc:
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        continue
+                    raise
+            d = (data or {}).get("data") or {}
+            if total_count is None and isinstance(d.get("totalCount"), int):
+                total_count = d["totalCount"]
+            items = d.get("requisitions") or []
+            if not items:
+                break
+            added_page = 0
+            for item in items:
+                rid = item.get("requisitionId")
+                title = (item.get("displayJobTitle") or "").strip()
+                if not rid or not title:
+                    continue
+                jurl = f"https://{host}/ux/ats/careersite/{site_id}/home/requisition/{rid}?c={corp}&lang={culture_name}"
+                if jurl in seen:
+                    continue
+                seen.add(jurl)
+                locs = []
+                for loc_obj in (item.get("locations") or []):
+                    if not isinstance(loc_obj, dict):
+                        continue
+                    parts = [str(loc_obj.get(k) or "").strip() for k in ("city", "state", "country")]
+                    parts = [p for p in parts if p]
+                    if parts:
+                        locs.append(", ".join(parts))
+                jobs.append({
+                    "title": title,
+                    "url": jurl,
+                    "location": " | ".join(dict.fromkeys(locs)) if locs else "",
+                    "method": "api:csod",
+                })
+                added_page += 1
+            if added_page == 0 or len(items) < page_size:
+                break
+            if total_count is not None and len(jobs) >= total_count:
+                break
+        if total_count is not None:
+            diag = f"csod API: {len(jobs)} of {total_count}"
+            if len(jobs) < total_count:
+                diag += "; listing incomplete: page cap or partial response"
+        else:
+            diag = f"csod API: {len(jobs)} jobs"
+        return jobs, diag
+
+    def _tyomarkkinatori_jd(self, url):
+        """Fetch full JD JSON from Finland's Tyomarkkinatori public vacancy API.
+        The HTML vacancy route serves a JS-only React widget shell; the public
+        REST endpoint `/api/jobposting-new/v1/public/jobpostings/<uuid>` returns
+        the complete multilingual job description, employer, and location.
+        Returns None when `url` is not a Tyomarkkinatori vacancy URL.
+        """
+        m = self._TYOMARKKINATORI_JOB_RE.match(url or "")
+        if not m:
+            return None
+        vid = m.group(1)
+        api = f"https://tyomarkkinatori.fi/api/jobposting-new/v1/public/jobpostings/{vid}"
+        ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+        try:
+            req = urllib.request.Request(_ascii_request_url(api), headers={
+                "User-Agent": ua,
+                "Accept": "application/json",
+            })
+            data = None
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req, timeout=12, context=tls_context(api)) as resp:
+                        raw = resp.read(1_000_000).decode("utf-8", "replace")
+                    reason = challenge_reason(raw, subject="detail")
+                    if reason:
+                        raise BlockedResponseError(reason, **response_metadata(raw, status=getattr(resp, "status", 0)))
+                    data = json.loads(raw)
+                    break
+                except Exception as exc:
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        check_cancelled(self.cancel_event)
+                        continue
+                    raise
+        except ScanCancelled:
+            raise
+        except Exception as exc:
+            _code = getattr(exc, "code", None)
+            _block = http_error_reason(exc, subject="detail")
+            if _block:
+                self._note_detail_failure(url, _block, blocked=True, **getattr(exc, "response_evidence", {}))
+            else:
+                self._note_detail_failure(
+                    url,
+                    f"Tyomarkkinatori API failed ({_code or type(exc).__name__}): {str(exc)[:300]}",
+                    transport="tyomarkkinatori API", status=_code or 0,
+                )
+            return "", "", ""
+        if not isinstance(data, dict):
+            return "", "", ""
+        pos = data.get("position") or {}
+        jd_map = pos.get("jobDescription") if isinstance(pos, dict) else None
+        raw_desc = ""
+        if isinstance(jd_map, dict):
+            for lang in ("en", "fi", "sv"):
+                val = str(jd_map.get(lang) or "").strip()
+                if val:
+                    raw_desc = val
+                    break
+            if not raw_desc:
+                for val in jd_map.values():
+                    if isinstance(val, str) and val.strip():
+                        raw_desc = val.strip()
+                        break
+        elif isinstance(jd_map, str):
+            raw_desc = jd_map.strip()
+        desc = _jd_plain(raw_desc) if raw_desc else ""
+        owner = data.get("owner") or {}
+        org = ""
+        if isinstance(owner, dict):
+            co_map = owner.get("company")
+            if isinstance(co_map, dict):
+                org = str(co_map.get("en") or co_map.get("fi") or co_map.get("sv") or "").strip()
+            elif isinstance(co_map, str):
+                org = co_map.strip()
+        loc_parts = []
+        loc_obj = data.get("location") or {}
+        if isinstance(loc_obj, dict):
+            po = str(loc_obj.get("postOffice") or "").strip()
+            if po:
+                loc_parts.append(po)
+        if not loc_parts and isinstance(owner, dict):
+            off = str(owner.get("officeName") or "").strip()
+            if "," in off:
+                city = off.rsplit(",", 1)[-1].strip()
+                if city:
+                    loc_parts.append(city)
+        if loc_parts and "finland" not in " ".join(loc_parts).lower():
+            loc_parts.append("Finland")
+        elif not loc_parts:
+            loc_parts.append("Finland")
+        loc = ", ".join(loc_parts)
+        self._note_detail_http_success(url)
+        result = (desc, loc, org[:120])
+        if desc:
+            from packtoworkeu.core.saved_details import remember_capture
+            self.store_captured_jd(url, desc, authoritative=True)
+            remember_capture(self, url, desc)
+        self._detail_state.put(url, result, metadata={"listing": False, "titles": []})
+        self._detail_state.observe(
+            url, desc,
+            reason="" if desc else "Tyomarkkinatori vacancy JSON had no jobDescription",
+            transport="tyomarkkinatori API", status=200,
+        )
+        return result
+
+    def _csod_context_for(self, host, site, shell_url, force_refresh=False):
+        key = (host.lower(), str(site))
+        lock = getattr(self, "_detail_host_lock", None)
+        if not force_refresh and lock is not None:
+            with lock:
+                cached = getattr(self, "_csod_tokens", {}).get(key)
+            if cached:
+                return cached
+        ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                            "AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml,*/*"}
+        req = urllib.request.Request(_ascii_request_url(shell_url), headers=ua)
+        with urllib.request.urlopen(req, timeout=12, context=tls_context(shell_url)) as resp:
+            shell = resp.read(500_000).decode("utf-8", "replace")
+        reason = challenge_reason(shell, subject='detail')
+        if reason:
+            raise BlockedResponseError(reason, **response_metadata(shell, status=getattr(resp, "status", 0)))
+        m_ctx = re.search(r"csod\.context\s*=\s*(\{.*?\});\s*</script>", shell, re.S)
+        if not m_ctx:
+            return None
+        ctx = json.loads(m_ctx.group(1))
+        tok = str(ctx.get("token") or "").strip()
+        if not tok:
+            return None
+        cid = int(ctx.get("cultureID") or 1)
+        val = (tok, cid)
+        if lock is not None:
+            with lock:
+                if not hasattr(self, "_csod_tokens"):
+                    self._csod_tokens = {}
+                self._csod_tokens[key] = val
+        return val
+
+    def _csod_jd(self, url):
+        """Cornerstone OnDemand (CSOD) public career-site requisition detail API.
+        CSOD requisition URLs serve a thin 6 KB SPA shell to plain HTTP, embedding
+        an anonymous guest JWT in `csod.context`. Using that token against the
+        same-origin `/services/x/job-requisition/v2/requisitions/<id>/jobDetails`
+        endpoint returns the full HTML job description and structured location.
+        Returns None when `url` is not a CSOD requisition URL.
+        """
+        m = self._CSOD_JOB_RE.match(url or "")
+        if not m:
+            return None
+        host, site, reqid = m.group(1), m.group(2), m.group(3)
+        ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+        try:
+            ctx = self._csod_context_for(host, site, url, force_refresh=False)
+            if not ctx:
+                return None
+            data = None
+            for attempt in range(2):
+                tok, cid = ctx
+                api = f"https://{host}/services/x/job-requisition/v2/requisitions/{reqid}/jobDetails?cultureId={cid}"
+                req = urllib.request.Request(_ascii_request_url(api), headers={
+                    "User-Agent": ua,
+                    "Accept": "application/json",
+                    "Authorization": f"Bearer {tok}",
+                })
+                try:
+                    with urllib.request.urlopen(req, timeout=12, context=tls_context(api)) as resp:
+                        raw = resp.read(2_000_000).decode("utf-8", "replace")
+                    reason = challenge_reason(raw, subject='detail')
+                    if reason:
+                        raise BlockedResponseError(reason, **response_metadata(raw, status=getattr(resp, "status", 0)))
+                    data = json.loads(raw)
+                    break
+                except urllib.error.HTTPError as exc:
+                    if attempt == 0 and exc.code in (401, 403):
+                        refreshed = self._csod_context_for(host, site, url, force_refresh=True)
+                        if refreshed and refreshed != ctx:
+                            ctx = refreshed
+                            continue
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        check_cancelled(self.cancel_event)
+                        continue
+                    raise
+                except Exception as exc:
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        check_cancelled(self.cancel_event)
+                        continue
+                    raise
+        except ScanCancelled:
+            raise
+        except Exception as exc:
+            if getattr(exc, 'code', None) == 429:
+                self._http_schedule.defer(url, (getattr(exc, 'headers', None) or {}).get('Retry-After'))
+            code = getattr(exc, "code", None)
+            _block = http_error_reason(exc, subject='detail')
+            self._note_detail_failure(url, _block or f"CSOD detail fetch failed ({code or type(exc).__name__})",
+                                      blocked=bool(_block), **getattr(exc, 'response_evidence', {}))
+            return ("", "", "")
+        self._note_detail_http_success(url)
+        info = (data or {}).get("data") if isinstance(data, dict) else None
+        if not isinstance(info, dict):
+            info = data if isinstance(data, dict) else {}
+        desc_html = info.get("externalDescription") or info.get("jobAd") or ""
+        if isinstance(desc_html, str) and desc_html.strip():
+            # Strip <style>/<script>/<head> before normalizing CSOD's full XHTML document
+            _clean = re.sub(r"(?is)<(head|style|script)\b[^>]*>.*?</\1>", " ", desc_html)
+            full_description = normalize_jd_text(_clean)
+        else:
+            full_description = ""
+        loc_parts = []
+        prim = info.get("primaryLocation")
+        if isinstance(prim, dict):
+            p_str = ", ".join(x for x in (prim.get("city"), prim.get("state"), prim.get("country")) if isinstance(x, str) and x.strip())
+            if p_str:
+                loc_parts.append(p_str)
+        for addl in (info.get("additionalLocations") or [])[:8]:
+            if isinstance(addl, dict):
+                a_str = ", ".join(x for x in (addl.get("city"), addl.get("state"), addl.get("country")) if isinstance(x, str) and x.strip())
+                if a_str and a_str not in loc_parts:
+                    loc_parts.append(a_str)
+        loc = " | ".join(loc_parts)
+        desc = full_description[:32000]
+        if len(desc) >= self.JD_BROWSER_THIN_CHARS:
+            self.store_captured_jd(url, desc, authoritative=True)
+            self._detail_state.observe(url, desc, transport='provider', status=200)
+            self._detail_state.put(url, (desc, loc, ""), metadata={'titles': [str(info.get('displayTitle') or '')], 'listing': False})
+            return (desc, loc, "")
+        self._detail_state.observe(url, desc, transport='provider', status=200,
+            reason='' if desc else 'empty CSOD externalDescription')
+        return (desc, loc, "")
+
+    def _fetch_jd_text_uncached(self, url):
+        result, raw_payload = self._fetch_jd_wire_only(url)
+        if raw_payload is None:
+            return result
+        return self._parse_jd_wire_payload(url, *raw_payload)
     _WORKABLE_JOB_RE = re.compile(
         r"^https?://(?:apply\.)?workable\.com/(?:([A-Za-z0-9_.-]+)/)?j/([A-Za-z0-9]+)", re.I)
     def _workable_jd(self, url):
@@ -13465,30 +14794,42 @@ class CareerPortalScanner:
         try:
             if not account:
                 # Short /j/<code> links redirect to /<account>/j/<code>.
-                with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=12, context=tls_context(url)) as resp:
+                with urllib.request.urlopen(urllib.request.Request(_ascii_request_url(url), headers=ua), timeout=12, context=tls_context(url)) as resp:
                     fm = self._WORKABLE_JOB_RE.match(resp.geturl() or "")
                     account = fm.group(1) if fm else None
                 if not account:
+                    self._detail_state.observe(url, '', transport='provider', reason='Workable shortlink did not resolve account')
                     return ("", "", "")
             api = f"https://apply.workable.com/api/v2/accounts/{account}/jobs/{shortcode}"
-            with urllib.request.urlopen(urllib.request.Request(api, headers=ua), timeout=12, context=tls_context(api)) as resp:
-                text=resp.read().decode("utf-8", "replace")
-            reason=challenge_reason(text,subject='detail')
-            if reason:raise BlockedResponseError(reason,**response_metadata(text,status=getattr(resp,"status",0)))
-            data = json.loads(text)
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(_ascii_request_url(api), headers=ua), timeout=12, context=tls_context(api)) as resp:
+                        text=resp.read().decode("utf-8", "replace")
+                    reason=challenge_reason(text,subject='detail')
+                    if reason:raise BlockedResponseError(reason,**response_metadata(text,status=getattr(resp,"status",0)))
+                    data = json.loads(text)
+                    break
+                except Exception as exc:
+                    if attempt == 0 and self._is_transient_http_error(exc):
+                        check_cancelled(self.cancel_event)
+                        time.sleep(0.4)
+                        check_cancelled(self.cancel_event)
+                        continue
+                    raise
         except ScanCancelled:
             raise
         except Exception as exc:
             if getattr(exc, 'code', None) == 429:
                 self._http_schedule.defer(url, (getattr(exc, 'headers', None) or {}).get('Retry-After'))
             code = getattr(exc, "code", None)
-            _block = http_error_reason(exc)
+            _block = http_error_reason(exc, subject='detail')
             self._note_detail_failure(url,_block or f"provider detail fetch failed ({code or type(exc).__name__})",blocked=bool(_block),**getattr(exc,'response_evidence',{}))
             return ("", "", "")
+        self._note_detail_http_success(url)
         parts = [data.get("description") or "", data.get("requirements") or "", data.get("benefits") or ""]
         full_description = normalize_jd_text(" ".join(p for p in parts if p))
-        desc = full_description[:8000]
-        if len(full_description) <= 8000:
+        desc = full_description[:32000]
+        if len(full_description) <= 32000:
             from packtoworkeu.core.saved_details import remember_capture
             remember_capture(self,url,desc)
         loc_obj = data.get("location") or {}
@@ -13503,7 +14844,7 @@ class CareerPortalScanner:
         org = ""
         # JSON-LD JobPosting: description + location + hiring organisation
         for m in re.finditer(
-            r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+            r'<script[^>]*type=["\']application/ld\+json(?:\s*;[^"\']*)?["\'][^>]*>(.*?)</script>',
             html, re.DOTALL | re.IGNORECASE,
         ):
             try:
@@ -13546,7 +14887,8 @@ class CareerPortalScanner:
                     # sentences instead of welding into one giant run-on.
                     desc = normalize_jd_text(str(d))[:8000]
                 from packtoworkeu.core.job_metadata import structured_job_locations
-                loc = ' | '.join(structured_job_locations(it))
+                if not loc:
+                    loc = ' | '.join(structured_job_locations(it))
                 # FIX W2-9: who is actually hiring (aggregator rows).
                 if not org:
                     ho = it.get("hiringOrganization")
@@ -13561,6 +14903,12 @@ class CareerPortalScanner:
                 html, re.I)
             if m:
                 desc = normalize_jd_text(m.group(1))[:8000]
+        _body = None
+        if len(desc) < self.config.DETAIL_BODY_MIN_CHARS:
+            _body = _SCRIPT_STYLE_NAV_RE.sub(" ", _strip_consent_blocks(html))
+            _semantic = _extract_semantic_job_containers(_body)
+            if len(_semantic) >= 300 and len(_semantic) > len(desc):
+                desc = _semantic[:24000]
         if len(desc) < self.config.DETAIL_BODY_MIN_CHARS:
             # ── FIX P66 (B1): read the PAGE BODY ────────────────────────
             # Until now this reader knew exactly two sources: JSON-LD
@@ -13583,7 +14931,8 @@ class CareerPortalScanner:
             # boilerplate cannot drown the posting. The length floor keeps
             # client-rendered shells (Shopify's detail pages are ~1,000
             # chars of chrome) from being mistaken for a JD.
-            _body = _SCRIPT_STYLE_NAV_RE.sub(" ", _strip_consent_blocks(html))
+            if _body is None:
+                _body = _SCRIPT_STYLE_NAV_RE.sub(" ", _strip_consent_blocks(html))
             _main = ""
             for _pat in _CONTENT_CONTAINER_RES:
                 _m2 = _pat.search(_body)
@@ -13721,8 +15070,50 @@ class CareerPortalScanner:
         import threading as _threading_mod
         if not rows:
             return 0
+
+        def _enrich_from_desc(r, desc):
+            if not desc:
+                return 0
+            self.store_captured_jd(r.get("Job URL") or "", desc)
+            if len(desc.strip()) >= self.JD_BROWSER_THIN_CHARS:
+                r["_jd_complete"] = True
+            # FIX P0-30: extract experience BEFORE the visa-evidence gate
+            # below. Most JDs state experience but say nothing about visas;
+            # running this after the early return would leave the new columns
+            # empty for exactly those rows.
+            _exp_hit = apply_experience_to_record(
+                r, jd_text=desc, title=r.get("Job Title") or "")
+            # FIX P0-45 / P0-50 / P0-57 all live in the shared routine now,
+            # so the API path and the detail path cannot drift apart again.
+            hit = self._apply_support_from_text(r, desc, r.get("Job URL") or "")
+            if not hit:
+                return 1 if _exp_hit else 0
+            return 1
+
+        # Enrich rows whose JD was ALREADY captured (e.g. during scope_http,
+        # title_rescue, or saved-JD reuse) in-memory BEFORE max_fetch slicing,
+        # so captured JDs are never dropped when a board exceeds max_fetch.
+        changed = 0
+        pending_fetch_rows = []
+        for r in rows:
+            _u = r.get("Job URL") or ""
+            _cap = self.get_captured_jd(_u) if _u else ""
+            if _cap and len(_cap.strip()) >= self.JD_BROWSER_THIN_CHARS:
+                _cached_meta = self._detail_state.get(_u)
+                if _cached_meta:
+                    self._apply_ld_side_effects(
+                        r,
+                        _cached_meta[1] if len(_cached_meta) > 1 else "",
+                        _cached_meta[2] if len(_cached_meta) > 2 else "",
+                    )
+                changed += _enrich_from_desc(r, _cap)
+            else:
+                pending_fetch_rows.append(r)
+        if not pending_fetch_rows:
+            return changed
+
         reader = getattr(self, '_saved_jd_reader', None)
-        targets = sorted(rows,key=self._repeat_detail_priority) if callable(getattr(reader,'priority',None)) else rows
+        targets = sorted(pending_fetch_rows,key=self._repeat_detail_priority) if callable(getattr(reader,'priority',None)) else pending_fetch_rows
         if max_fetch:
             targets = targets[:max_fetch]
         cap = self.config.MAX_DETAIL_SCAN_TOTAL
@@ -13741,7 +15132,6 @@ class CareerPortalScanner:
         if not max_workers or max_workers < 1:
             max_workers = recommended_workers("http")
         done = 0
-        changed = 0
         browser = None
         browser_gate_held = False
         changed_lock = _threading_mod.Lock()
@@ -13766,25 +15156,6 @@ class CareerPortalScanner:
             finally:
                 self._tls.detail_deadline = previous
                 self._tls.detail_stage = previous_stage
-
-        def _enrich_from_desc(r, desc):
-            if not desc:
-                return 0
-            self.store_captured_jd(r.get("Job URL") or "", desc)
-            if len(desc.strip()) >= self.JD_BROWSER_THIN_CHARS:
-                r["_jd_complete"] = True
-            # FIX P0-30: extract experience BEFORE the visa-evidence gate
-            # below. Most JDs state experience but say nothing about visas;
-            # running this after the early return would leave the new columns
-            # empty for exactly those rows.
-            _exp_hit = apply_experience_to_record(
-                r, jd_text=desc, title=r.get("Job Title") or "")
-            # FIX P0-45 / P0-50 / P0-57 all live in the shared routine now,
-            # so the API path and the detail path cannot drift apart again.
-            hit = self._apply_support_from_text(r, desc, r.get("Job URL") or "")
-            if not hit:
-                return 1 if _exp_hit else 0
-            return 1
         def _shared_browser_visit(url):
             nonlocal browser, browser_gate_held
             if not self._detail_can_browser(url):
@@ -13966,9 +15337,23 @@ class CareerPortalScanner:
         # network route stayed in errors.csv even after the seed recovered. 4 of the 6
         # rows in 20261029T114134_career_jobs_errors.csv belonged to seeds that finished
         # ok/partial, which made the file read as "6 failures" for a run with 2 walls.
-        recovered = {key for key,row in latest.items()
-                     if row.get('Status','').casefold() in ('ok','empty','partial')
-                     and not is_transient_transport_failure(row.get('Error'),row.get('Diagnostics'))}
+        def _completed_after_transport_recovery(row):
+            if row.get('Status','').casefold() not in ('ok','empty','partial','unverified_empty'):
+                return False
+            # A current target-level transport error is still unsettled.
+            if is_transient_transport_failure(row.get('Error')):
+                return False
+            diagnostic = str(row.get('Diagnostics') or '')
+            if not is_transient_transport_failure(diagnostic):
+                return True
+            # A retried seed may retain the first DNS/route failure in its
+            # technical notes even though a later navigation returned. The
+            # latest terminal status then proves transport recovery; do not
+            # keep an old errors.csv row solely because the first attempt is
+            # still present in the diagnostic history.
+            return bool(re.search(r'(?i)\bseed navigation returned\b', diagnostic))
+
+        recovered = {key for key,row in latest.items() if _completed_after_transport_recovery(row)}
         old = read_job_csv(path)
         kept = [row for row in old if not (
             row.get('Run ID')==self.run_id and
@@ -14098,7 +15483,7 @@ class CareerPortalScanner:
         # probe hosts (this run's own target hosts, deduped, max 4 -- the
         # same set preflight probes, reused for route-restoration checks).
         self._route_down = threading.Event()
-        self._offline_streak = 0
+        self._reset_offline_streak()
         _probe_hosts = []
         for _t in targets:
             try:
@@ -14361,6 +15746,9 @@ class CareerPortalScanner:
                     # J2: try the URL slug before quarantining (button labels
                     # like "Show job" / chips like "Full time" on real job URLs).
                     rescued = self._title_from_url_slug(clean_url)
+                    if rescued and _evergreen_title(rescued):
+                        stats["rejected_title"] += 1
+                        return False
                     if rescued and self.is_valid_job_title(rescued, name, clean_url):
                         clean_title = rescued
                         method = f"{method}+slug_title"
@@ -14705,6 +16093,8 @@ class CareerPortalScanner:
                 if "#job=" in clean_url.lower():
                     stats["synthetic"] += 1
                 return True
+            api_diag = None
+            _fallback_attempted = False
             try:
                 # Provider adapters are authoritative and avoid fragile DOM pagination.
                 if not seed_url.startswith(("http://", "https://")):
@@ -14713,9 +16103,15 @@ class CareerPortalScanner:
                 api_jobs, api_diag = self._fetch_provider_jobs(target_row)
                 phase_times["provider_listing"] = time.monotonic() - _provider_t0
                 diagnostics.append(api_diag)
-                for job in api_jobs:
-                    process_job(job)
-                provider_success = bool(api_jobs)
+                for job in api_jobs or ():
+                    normalized = self._normalize_provider_job(job)
+                    if normalized is not None:
+                        process_job(normalized)
+                # A non-empty adapter payload is not success unless at least
+                # one row survives the scanner's ordinary URL/title/scope
+                # admission. Otherwise static/DOM fallback must get a chance.
+                provider_success = bool(company_jobs)
+                _fallback_attempted = not provider_success
                 # FIX P0-31: static-HTML fast path. Before paying for a
                 # Chromium launch + settle delays, try the raw HTML. Uses the
                 # scanner's OWN url/title validators, so acceptance rules are
@@ -14821,7 +16217,7 @@ class CareerPortalScanner:
                         loaded = False
                         _seed_nav_timed_out = False
                         _static_was_blocked = any("static: blocked" in str(d) for d in diagnostics)
-                        _offline_streak = int(getattr(self, '_offline_streak', 0) or 0)
+                        _offline_streak = self._offline_streak_snapshot()
                         _no_route_run = _offline_streak >= _OFFLINE_STREAK_LIMIT
                         _max_goto = 1 if (_static_was_blocked or _no_route_run) else self.config.GOTO_RETRIES
                         _last_nav, _last_net = '', False
@@ -14884,10 +16280,7 @@ class CareerPortalScanner:
                         if time.monotonic()-started>=self.config.MAX_COMPANY_TIME_SEC:
                             raise RuntimeError('company deadline reached after seed navigation; no further listing operations attempted')
                         if loaded:
-                            self._offline_streak = 0
-                            _gate = getattr(self, '_route_down', None)
-                            if _gate is not None:
-                                _gate.clear()
+                            self._note_route_restored()
                         if not loaded:
                             if _static_was_blocked:
                                 raise RuntimeError(
@@ -14899,20 +16292,17 @@ class CareerPortalScanner:
                             # lines earlier; carry it into the message, and label it as what
                             # it is instead of leaving it in the bot-wall vocabulary.
                             if _last_net and any(t in _last_nav for t in _OFFLINE_MARKERS):
-                                self._offline_streak = int(getattr(self, '_offline_streak', 0) or 0) + 1
-                                if self._offline_streak >= _OFFLINE_STREAK_LIMIT:
+                                _offline_streak, _gate_tripped = self._note_offline_seed_failure()
+                                if _gate_tripped:
                                     # G1: shut the offline gate so remaining
                                     # workers pause for the route instead of
                                     # each recording the same outage.
-                                    _gate = getattr(self, '_route_down', None)
-                                    if _gate is not None and not _gate.is_set():
-                                        _gate.set()
-                                        print("[network] consecutive no-route "
-                                              "failures: pausing target intake "
-                                              "until connectivity returns", flush=True)
+                                    print("[network] consecutive no-route "
+                                          "failures: pausing target intake "
+                                          "until connectivity returns", flush=True)
                                 raise RuntimeError(seed_page_failure_text(
                                     seed_url, _last_nav, offline=True))
-                            self._offline_streak = 0
+                            self._reset_offline_streak()
                             raise RuntimeError(seed_page_failure_text(seed_url, _last_nav))
                         page.wait_for_timeout(min(1500, self.config.STABILIZATION_DELAY_SEC * 1000))
                         # Observe transient verification before finalizing a wall;
@@ -15062,25 +16452,31 @@ class CareerPortalScanner:
                                         # provider paths) may be reported as an
                                         # empty board; a selector miss is
                                         # unverified_empty (common.py).
-                                        _body_text = ""
+                                        _empty_candidates = []
                                         try:
-                                            _body_text = str(page.evaluate(
-                                                "document.body ? document.body.innerText.slice(0, 4000) : ''"
-                                            ) or "")
+                                            _empty_candidates = page.evaluate("""() => {
+                                                const visible = el => {
+                                                    try { const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                                                        return (r.width>0 || r.height>0) && s.display!=='none'
+                                                            && s.visibility!=='hidden' && s.opacity!=='0'; }
+                                                    catch(e) { return false; }
+                                                };
+                                                const selector = 'h1,h2,h3,h4,h5,h6,p,li,[role="status"],[aria-live],'
+                                                    + '[class*="empty" i],[class*="no-result" i],[class*="no-job" i],'
+                                                    + '[class*="no-vacanc" i],[data-testid*="empty" i],'
+                                                    + '[data-testid*="no-result" i],[data-empty]';
+                                                return [...new Set(Array.from(document.querySelectorAll(selector))
+                                                    .filter(visible)
+                                                    .map(el => String(el.innerText || el.textContent || '').trim())
+                                                    .filter(text => text && text.length <= 180))];
+                                            }""") or []
                                         except Exception:
                                             pass
-                                        _empty_proof = re.search(
-                                            r"(?i)no (jobs|vacancies|open positions|positions available|results found)"
-                                            r"|\b0 (jobs|vacancies|openings|stellen)\b"
-                                            r"|keine (offenen stellen|stellenangebote|jobs) (gefunden|verfügbar)"
-                                            r"|aktuell keine offenen"
-                                            r"|geen vacatures|nessuna posizione aperta|inga lediga (?:jobb|tjänster)"
-                                            r"|no se (encontraron|han encontrado) (ofertas|empleos)",
-                                            _body_text)
+                                        _empty_proof = explicit_empty_state_text(_empty_candidates)
                                         if _empty_proof:
                                             diagnostics.append(
                                                 "verified empty: page states no "
-                                                f"vacancies ({_empty_proof.group(0)[:40]!r})")
+                                                f"vacancies ({_empty_proof[:40]!r})")
                                         _dead_for = time.monotonic() - started
                                         diagnostics.append(
                                             f"dead end: no job cards after {_dead_for:.1f}s "
@@ -15341,7 +16737,8 @@ class CareerPortalScanner:
                                 f"detail: HTTP only (playwright unavailable: {_pw_reason})")
                             raise _DetailHttpOnly()
                         _fallback_t0 = time.monotonic()
-                        with self._browser_sem_wait(name, started=started, required=False) as _gate_ok:
+                        with self._browser_sem_wait(name, started=started, required=False,
+                                                    max_wait_sec=self._browser_fallback_wait_cap()) as _gate_ok:
                             phase_times["browser_fallback_wait"] = time.monotonic() - _fallback_t0
                             if not _gate_ok:
                                 diagnostics.append(
@@ -15494,7 +16891,14 @@ class CareerPortalScanner:
                     diagnostics.append('current browser detail evidence: '+json.dumps(
                         dict(url=redact_url(_url),snapshot=_snapshot),ensure_ascii=True,sort_keys=True))
                 if _coverage['readable']<_coverage['observed']:
-                    diagnostics.append('JD coverage incomplete: '+str(_coverage['observed']-_coverage['readable'])+' observed posting(s) without a usable full JD; Unknown is not a negative verdict')
+                    _optout_note = (
+                        '; detail scan disabled by request; unattempted descriptions were not fetched'
+                        if not self.detail_scan and _coverage.get('unattempted', 0) else '')
+                    diagnostics.append(
+                        'JD coverage incomplete: '
+                        + str(_coverage['observed']-_coverage['readable'])
+                        + ' observed posting(s) without a usable full JD'
+                        + _optout_note + '; Unknown is not a negative verdict')
                 print('   '+diagnostics[-1])
             _fragment_details = sum('#job=' in u.lower() for u in _urls)
             if _fragment_details:
@@ -15595,6 +16999,28 @@ class CareerPortalScanner:
                 diagnostics.append('effective route: '+json.dumps({k:target_row.get(k) for k in ('name','seed_name','careers_url','provider','target_country','scope_policy')},sort_keys=True))
                 diagnostics[:] = [line for line in diagnostics if not line.startswith('JD coverage: ')]
                 diagnostics.append('JD coverage: ' + '; '.join(f'{k}={v}' for k, v in _coverage.items()))
+                # A failed provider attempt is stale once a fallback has
+                # independently completed the listing. Judge the fallback on
+                # its own evidence, then replace the provider diagnostic so it
+                # cannot leave a recovered target incorrectly marked partial.
+                if _fallback_attempted and api_diag is not None:
+                    _provider_diag_pos = next(
+                        (i for i, line in enumerate(diagnostics) if line is api_diag),
+                        None)
+                    if _provider_diag_pos is not None:
+                        _fallback_diagnostics = [
+                            line for i, line in enumerate(diagnostics)
+                            if i != _provider_diag_pos
+                            and not str(line).strip().casefold().startswith(
+                                ("jd coverage:", "jd coverage incomplete:"))]
+                        # This probe is about listing recovery only. Detail
+                        # coverage and later enrichment errors must not keep an
+                        # already-replaced provider listing failure alive.
+                        _fallback_status = completion_status(
+                            written, "", _fallback_diagnostics)
+                        if _fallback_status in ("ok", "empty"):
+                            diagnostics[_provider_diag_pos] = (
+                                "provider attempt superseded by completed listing fallback")
                 status = ("cancelled" if error.startswith("ScanCancelled:")
                           or (self.cancel_event is not None and self.cancel_event.is_set())
                           else completion_status(written,error,diagnostics))
@@ -15648,9 +17074,25 @@ class CareerPortalScanner:
                           "smartrecruiters",
                           # FIX P19: both are JSON feeds now, so they belong
                           # in the socket pool, not behind the browser pool.
-                          "icims", "eightfold"}
+                          "icims", "eightfold", "avature", "jobsinnetwork"}
         def _is_api_target(row):
-            return (row.get("provider") or "auto").strip().lower() in _api_providers
+            prov = (row.get("provider") or "auto").strip().lower()
+            if prov in _api_providers:
+                return True
+            if prov in ("", "auto"):
+                url = (row.get("careers_url") or "").strip()
+                if url:
+                    sniffed, _, _ = sniff_provider("", url)
+                    if sniffed in _api_providers:
+                        return True
+                    host = (urlparse(url).hostname or "").lower()
+                    if (re.match(r"^(?:www\.)?jobsin[a-z]+\.com$", host)
+                            or host.endswith((".avature.net", ".avature.com"))):
+                        return True
+                    from packtoworkeu.scanning.career.oracle_public import VANITY_HOSTS
+                    if host in VANITY_HOSTS:
+                        return True
+            return False
         api_targets = [(i, r) for i, r in enumerate(targets, 1) if _is_api_target(r)]
         dom_targets = [(i, r) for i, r in enumerate(targets, 1) if not _is_api_target(r)]
         api_workers = min(recommended_workers("http"), max(1, len(api_targets)))

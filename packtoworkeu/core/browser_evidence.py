@@ -35,7 +35,9 @@ VISIBLE_DOCUMENT_JS = r"""() => {
  // A visible recommendation/sidebar is not the current primary posting or
  // listing. Do not let a longer related-job description win by text length.
  const secondary=(e,heading=false)=>{
-  if(e.closest(heading?'nav,footer,aside':'nav,footer,aside,form'))return true;
+  if(e.closest(heading?'nav,footer,aside,[role="banner"],[role="navigation"],[role="contentinfo"]':'nav,footer,aside,form,[role="banner"],[role="navigation"],[role="contentinfo"]'))return true;
+  const hdr=e.closest('header');
+  if(hdr&&!hdr.closest('main,article,section'))return true;
   for(let n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){
    const label=(n.id||'')+' '+(typeof n.className==='string'?n.className:'');
    if(/related[-_ ]|recommend|suggested[-_ ]jobs|similar[-_ ]jobs|breadcrumb/i.test(label))return true;

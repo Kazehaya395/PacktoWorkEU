@@ -377,7 +377,12 @@ def test_recommended_workers_respects_an_explicit_small_machine(monkeypatch):
     monkeypatch.setattr(common, "host_workers_limits",
                         lambda: (2, 8 * gib, 4 * gib))
     assert common.recommended_workers("browser") == 1
-    # The HTTP pool must not ignore the memory budget the browser pool uses.
+    # Dual-core with healthy RAM scales HTTP dynamically within conservative bounds;
+    # low-RAM hosts stay capped at <= 3.
+    assert 4 <= common.recommended_workers("http") <= 6
+    monkeypatch.setattr(common, "host_workers_limits",
+                        lambda: (2, 4 * gib, 1.5 * gib))
+    assert common.recommended_workers("browser") == 1
     assert common.recommended_workers("http") <= 3
 
 

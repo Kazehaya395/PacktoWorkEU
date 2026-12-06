@@ -3,7 +3,7 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-VANITY_HOSTS = {'jobs.eni.com', 'carriere.posteitaliane.it'}
+VANITY_HOSTS = {'jobs.eni.com', 'carriere.posteitaliane.it', 'careers.americanexpress.com'}
 
 
 def published_api(html):

@@ -1222,6 +1222,10 @@ PREFLIGHT_TIMEOUT_SEC = 5
 PREFLIGHT_MAX_FAILURES = 2
 HTTP_RETRIES = 3
 HTTP_BACKOFF_BASE_SEC = 1.5
+# Honor provider Retry-After values up to two minutes. If a provider asks for a
+# longer wait, stop retrying this request rather than sleeping for minutes or
+# sending a request earlier than requested.
+HTTP_RETRY_AFTER_MAX_SEC = 120.0
 HTTP_TIMEOUT_SEC = 35
 # ─────────────────────────────────────────────────────────────────────────────
 # SEED UPGRADE TABLE — fixes for the v4 seed. Keyed by company `name`.
@@ -1726,17 +1730,31 @@ _HOST_GATES = {}
 _HOST_GATES_LOCK = threading.Lock()
 _CONN_LOCAL = threading.local()
 def _host_gate(netloc):
-    """Per-host semaphore. PACKTOWORKEU_HOST_CONCURRENCY (default 3)."""
+    """Per-provider host semaphore; Workday tenant subdomains share one gate.
+
+    PACKTOWORKEU_HOST_CONCURRENCY overrides the limit. Workday defaults to two
+    in-flight requests across all ``*.myworkdayjobs.com`` tenants because the
+    provider may rate-limit a client across tenant subdomains; other hosts keep
+    the existing default of three.
+    """
     try:
-        limit = max(1, min(16, int(os.environ.get(
-            "PACKTOWORKEU_HOST_CONCURRENCY") or 3)))
+        hostname = (urlparse("//" + str(netloc)).hostname or "").lower().rstrip(".")
+    except Exception:
+        hostname = ""
+    is_workday = (hostname == "myworkdayjobs.com"
+                  or hostname.endswith(".myworkdayjobs.com"))
+    key = "@workday:myworkdayjobs.com" if is_workday else str(netloc).lower()
+    default_limit = 2 if is_workday else 3
+    try:
+        raw_limit = os.environ.get("PACKTOWORKEU_HOST_CONCURRENCY")
+        limit = max(1, min(16, int(raw_limit) if raw_limit else default_limit))
     except ValueError:
-        limit = 3
+        limit = default_limit
     with _HOST_GATES_LOCK:
-        gate = _HOST_GATES.get(netloc)
+        gate = _HOST_GATES.get(key)
         if gate is None:
             gate = threading.BoundedSemaphore(limit)
-            _HOST_GATES[netloc] = gate
+            _HOST_GATES[key] = gate
         return gate
 def _keepalive_request(url, method, data, headers, timeout):
     """Return (status, payload_bytes) over a reused connection, or None when the
@@ -1981,13 +1999,63 @@ class ATSScanner:
         if kind:
             state.note_transport(scope, kind)
 
+    @staticmethod
+    def _retry_after_seconds(exc, now=None):
+        """Parse an HTTP Retry-After value (delta seconds or HTTP-date).
+
+        Invalid/missing headers return None so callers retain exponential
+        backoff. ``now`` is injectable for deterministic HTTP-date tests.
+        """
+        headers = getattr(exc, "headers", None) or getattr(exc, "hdrs", None)
+        raw = None
+        if headers is not None:
+            try:
+                raw = headers.get("Retry-After")
+            except Exception:
+                pass
+            if raw is None:
+                try:
+                    raw = next((value for key, value in headers.items()
+                                if str(key).casefold() == "retry-after"), None)
+                except Exception:
+                    pass
+        if raw is None:
+            return None
+        value = str(raw).strip()
+        if not value:
+            return None
+        if re.fullmatch(r"\d+", value):
+            return int(value)
+        try:
+            from datetime import datetime, timezone
+            from email.utils import parsedate_to_datetime
+            retry_at = parsedate_to_datetime(value)
+            if retry_at is None:
+                return None
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            if now is None:
+                now = datetime.now(timezone.utc)
+            elif now.tzinfo is None:
+                now = now.replace(tzinfo=timezone.utc)
+            else:
+                now = now.astimezone(timezone.utc)
+            return max(0.0, (retry_at.astimezone(timezone.utc) - now).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
     def _fetch(self, url, method="GET", body=None, timeout=None):
-        """Fetch a URL with transient-error retry + exponential backoff.
-        Returns decoded text. Raises on definitive 404/410 (no retry)."""
+        """Fetch a URL with transient-error retry + backoff.
+
+        404/410 are definitive. Retry-After is honored for retryable HTTP
+        responses when it is at most HTTP_RETRY_AFTER_MAX_SEC; a longer server
+        delay stops retries rather than being ignored or slept through.
+        """
         timeout = timeout or HTTP_TIMEOUT_SEC
         last_exc = None
         for attempt in range(1, HTTP_RETRIES + 1):
             _transport_note = None
+            _retry_after = None
             try:
                 data = json.dumps(body).encode() if body is not None else None
                 req = Request(url, data=data, method=method, headers={
@@ -2016,15 +2084,26 @@ class ATSScanner:
                     last_exc = exc
                     _transport_note = ('throttled_429' if exc.code == 429
                                        else 'server_5xx')
+                    _retry_after = self._retry_after_seconds(exc)
                 elif not self._is_network_error(exc):
                     raise
                 else:
                     last_exc = exc
                     _transport_note = 'network_errors'
             if attempt < HTTP_RETRIES:
-                _backoff = HTTP_BACKOFF_BASE_SEC * (2 ** (attempt - 1))
-                self._note_transport_retry(_transport_note, _backoff)
-                time.sleep(_backoff)
+                _delay = (_retry_after if _retry_after is not None else
+                          HTTP_BACKOFF_BASE_SEC * (2 ** (attempt - 1)))
+                if (_retry_after is not None
+                        and _retry_after > HTTP_RETRY_AFTER_MAX_SEC):
+                    scope = getattr(self._tls, 'evidence_scope', '')
+                    state = getattr(self, '_detail_state', None)
+                    if state is not None:
+                        if _transport_note:
+                            state.note_transport(scope, _transport_note)
+                        state.note_transport(scope, 'retry_after_deferred')
+                    raise last_exc
+                self._note_transport_retry(_transport_note, _delay)
+                time.sleep(_delay)
         raise last_exc
     def _get_json(self, url):
         return json.loads(self._fetch(url))
@@ -3180,7 +3259,7 @@ class ATSScanner:
         # proactive/unsolicited application a vacancy.
         if any(p in low for p in ("talent community", "talent pool", "candidate database", "career day")):
             return False
-        if low in {'test job', 'test posting', 'test vacancy'}:
+        if low in {'test', 'test job', 'test posting', 'test vacancy', 'test offer approval flow'}:
             return False
         if evergreen_title(title):
             return False
@@ -3495,7 +3574,21 @@ class ATSScanner:
     def make_row(self, target, title, url, location, raw_location, job_type,
                  description, extraction_method, location_source="api", *, captured_at=""):
         title = clean(title)
+        original_title = title
         url = clean(url)
+        # A provider may publish an abbreviated department-shaped title while
+        # its actual detail explicitly names the occupation. Recover only that
+        # contiguous role phrase; never accept a category on URL shape alone.
+        if (extraction_method == 'workday_api' and len(description or '') >= 200
+                and (urlparse(url).hostname or '').endswith('.myworkdayjobs.com')
+                and len(title.split()) >= 2 and not self.valid_title(title, url)
+                and not evergreen_title(title)):
+            role = re.search(r'(?i)\b(?:we are seeking|we are looking for|we are hiring)\s+(?:a|an)\s+('
+                             + re.escape(title)
+                             + r'\s+(?:specialist|engineer|manager|analyst|consultant|officer|architect|developer|coordinator|administrator))\b',
+                             self._strip_html(description))
+            if role and self.valid_title(role[1], url):
+                title = role[1]
         # FIX P0-41: recover an unlisted town / name the country from the
         # posting's host BEFORE the scope test, so an enriched row is judged
         # on its real location instead of being quarantined as "unknown".
@@ -3543,7 +3636,7 @@ class ATSScanner:
             reason = "invalid_or_application_only_url"
         elif 'career day' in title.casefold():
             reason = "non_vacancy_career_event"
-        elif title.casefold() in {'test job', 'test posting', 'test vacancy'}:
+        elif title.casefold() in {'test', 'test job', 'test posting', 'test vacancy', 'test offer approval flow'}:
             reason = "non_vacancy_test_posting"
         elif not self.valid_title(title, url):
             reason = "invalid_generic_or_department_title"
@@ -3575,7 +3668,7 @@ class ATSScanner:
             "English Friendly Score": target.get("english_friendly", ""),
             "Remote Score": target.get("remote_score", ""),
             "Job Title": strip_glued_remote_tail(title),
-            "Raw Job Title": title,
+            "Raw Job Title": original_title,
             # FIX P0-49 (S-09/S-04): gate the value, same rule as career.
             "Job Location": self._sanitize_job_location(
                 location if location and location != "Not Specified" else "",
@@ -3701,8 +3794,12 @@ class ATSScanner:
         data = self._get_json(
             f"https://api.ashbyhq.com/posting-api/job-board/{board}"
             f"?includeCompensation=false")
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+            raise ValueError("Ashby response is not a complete job-board payload")
+        if not data['jobs']:
+            self._note('verified empty: configured Ashby board returned an explicit empty jobs array')
         rows = []
-        for job in data.get("jobs", []):
+        for job in data["jobs"]:
             if job.get("isListed") is False:
                 continue
             locs = [self.format_location(job.get("location"))]
@@ -4131,6 +4228,13 @@ class ATSScanner:
                 return tt_rows
             raise pers_exc
         root = ET.fromstring(raw)
+        if root.tag != 'workzag-jobs':
+            raise ValueError('Personio response is not a complete workzag-jobs feed')
+        if not root.findall('.//position'):
+            self._note('verified empty: configured Personio feed contains zero positions')
+        elif all(evergreen_title(pos.findtext('name') or '')
+                 for pos in root.findall('.//position')):
+            self._note('verified empty: complete Personio feed contains only generic applications, no eligible vacancies')
         rows = []
         # FIX P19c (2026-10-28): the feed was the whole story for personio, so
         # every row it produced had an empty description and every support
@@ -4284,7 +4388,14 @@ class ATSScanner:
         if not slug:
             return []
         data = self._get_json(f"https://{slug}.bamboohr.com/careers/list")
-        openings = (data or {}).get("result") or []
+        if not isinstance(data, dict) or not isinstance(data.get('result'), list):
+            raise ValueError('BambooHR response is not a job listing payload')
+        openings = data['result']
+        total = (data.get('meta') or {}).get('totalCount')
+        if not openings and type(total) is int and total == 0:
+            self._note('verified empty: configured BambooHR board reports totalCount=0 and an empty result array')
+        elif not openings and total:
+            raise ValueError('BambooHR listing is empty despite a positive published count')
         try:
             budget = int(os.environ.get("PACKTOWORKEU_BAMBOOHR_DETAILS", "150"))
         except (TypeError, ValueError):
@@ -4402,18 +4513,31 @@ class ATSScanner:
             detail_budget = [2000]
         rows = []
         _empty_identity = 0
+        listing_paths = set()
+        first_page_paths = None
+        boundary_wrap = False
+        listing_duplicates = 0
+        repeated_page = False
+        terminal_page = False
+        listing_failure = ''
+        try:
+            max_pages = max(1, int(os.environ.get('PACKTOWORKEU_WORKDAY_MAX_PAGES', '2000')))
+        except ValueError:
+            max_pages = 2000
+        pages = 0
         offset = 0
         limit = 20  # Workday API rejects limit > 20 (HTTP 400)
         total = None
-        # 2026-10-19: detail GETs were serial (~0.8 s each). Leonardo has 824
-        # postings, so one company spent ~11 min on details with no output and
-        # looked hung. Details now run in a small pool, one page at a time, and
-        # the description budget is still decided in list order.
+        # 2026-10-19: detail GETs were serial (~0.8 s each). They still use a
+        # bounded pool, but Workday throttles across tenant subdomains, so keep
+        # each board to two detail workers by default and cap explicit settings
+        # at four. The shared Workday host gate below limits aggregate in-flight
+        # requests across boards; description budgets remain decided in list order.
         try:
-            workers = max(1, min(8, int(os.environ.get(
-                "PACKTOWORKEU_WORKDAY_WORKERS", "6"))))
+            workers = max(1, min(4, int(os.environ.get(
+                "PACKTOWORKEU_WORKDAY_WORKERS", "2"))))
         except ValueError:
-            workers = 6
+            workers = 2
         seen = 0
         from concurrent.futures import ThreadPoolExecutor
         if not hasattr(self,'_tls'):
@@ -4436,6 +4560,13 @@ class ATSScanner:
         import urllib.error as _urlerr
         try:
             while True:
+                if check_control(self.cancel_event, self.pause_event):
+                    listing_failure = 'scan interrupted before listing terminal state'
+                    break
+                if pages >= max_pages:
+                    listing_failure = 'page cap reached before listing terminal state'
+                    break
+                pages += 1
                 if offset == 0 and len(_site_candidates) > 1:
                     data = None
                     _last_exc = None
@@ -4467,10 +4598,44 @@ class ATSScanner:
                     })
                 # Workday only reports `total` on the FIRST page; later pages return 0.
                 if total is None:
-                    total = data.get("total") or 0
-                jobs = data.get("jobPostings", [])
+                    total = data.get("total")
+                    if type(total) is not int or total < 0:
+                        raise ValueError('Workday returned no valid first-page total')
+                jobs = data.get("jobPostings")
+                if not isinstance(jobs, list):
+                    raise ValueError('Workday returned no jobPostings array')
                 if not jobs:
+                    terminal_page = True
                     break
+                # Offset advances by the raw page size; completeness uses
+                # distinct posting paths. A duplicate must not trigger another
+                # detail request or inflate the observed listing total.
+                raw_page_size = len(jobs)
+                page_paths = {str(job.get('externalPath') or '').strip() for job in jobs}
+                page_paths.discard('')
+                if first_page_paths is None:
+                    first_page_paths = page_paths
+                unique_jobs = []
+                for job in jobs:
+                    ext = str(job.get('externalPath') or '').strip()
+                    if ext and ext in listing_paths:
+                        listing_duplicates += 1
+                        continue
+                    if ext:
+                        listing_paths.add(ext)
+                    unique_jobs.append(job)
+                if not unique_jobs:
+                    # Some Workday tenants wrap an out-of-range offset to the
+                    # first page. This is a boundary only AFTER the published
+                    # census is reconciled, never a way to excuse an early loop.
+                    if (total is not None and offset >= total and len(listing_paths) >= total
+                            and page_paths and page_paths == first_page_paths):
+                        terminal_page = True
+                        boundary_wrap = True
+                    else:
+                        repeated_page = True
+                    break
+                jobs = unique_jobs
                 # Decide per job, in list order, whether a detail GET is needed.
                 plan = []
                 for job in jobs:
@@ -4550,18 +4715,40 @@ class ATSScanner:
                         row["Canonical Job ID"] = (
                             f"{target['name'].casefold()}|workday|{req.casefold()}")
                     rows.append(row)
-                offset += len(jobs)
-                if total and offset >= total:
+                offset += raw_page_size
+                # Workday can report total=2000 while serving real postings
+                # beyond offset 2000. Traverse capped searches to an explicit
+                # terminal page instead of silently truncating the board.
+                if total is not None and total < 2000 and offset >= total:
                     break
-                if len(jobs) < limit:
+                if raw_page_size < limit and total is not None and total < 2000:
                     break
+        except (_urlerr.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            if not rows:
+                raise
+            listing_failure = f'listing request failed after retained pages ({type(exc).__name__}: {exc})'
         finally:
             if pool is not None:
                 pool.shutdown(wait=True)
-        if total is not None and offset == total:
-            self._note(f'Workday listing complete: observed={offset}; total={total}')
+        observed = len(listing_paths) + _empty_identity
+        capped_complete = total is not None and total >= 2000 and terminal_page
+        complete = (not listing_failure and not repeated_page and total is not None
+                    and ((total < 2000 and observed == total) or capped_complete))
+        reconciled_total = observed if capped_complete else total
+        if complete:
+            self._note(f'Workday listing complete: observed={observed}; total={reconciled_total}')
+            if capped_complete:
+                self._note(f'Workday publisher count reconciled: reported={total}; enumerated={observed}; terminal boundary reached')
         elif total is not None:
-            self._note(f'listing incomplete: Workday observed={offset}; total={total}')
+            self._note(f'listing incomplete: Workday observed={observed}; total={total}')
+        if listing_failure:
+            self._note('listing incomplete: Workday '+listing_failure)
+        if listing_duplicates:
+            self._note(f'Workday listing duplicates excluded: {listing_duplicates}; raw observations={offset}')
+        if repeated_page:
+            self._note('listing incomplete: Workday repeated a page without new posting identities')
+        if boundary_wrap:
+            self._note('Workday terminal boundary: out-of-range offset wrapped to the first page after the published census was reconciled')
         if _empty_identity:
             self._target_notes.append(
                 f"workday listing: {_empty_identity} entr"

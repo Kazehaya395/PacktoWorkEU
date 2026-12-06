@@ -1,24 +1,15 @@
-recursive-include sponsorscout/insights *.json *.csv
-recursive-include sponsorscout/data *.json *.csv *.png *.ico
-recursive-include sponsorscout/data/icons *.png
-recursive-include sponsorscout/db *.sql
 include README.md
-include SponsorScout_codebase_guide.md
-recursive-include assets *.png *.ico
+include PacktoWorkEU_codebase_guide.md
+include CHANGELOG.md
 include LICENSE
 include requirements.txt
-include SponsorScout.spec
-
-include issues.md
-recursive-include Changelogs/final_review *.md *.json *.xml
+include PacktoWorkEU.spec
 include build_deb.sh
 include build_rpm.sh
 include build_exe.ps1
 include installer.iss
-include .gitignore
-
+recursive-include assets *.png *.ico
 recursive-include build_hooks *.py
-recursive-include Changelogs/browser_policy *.md *.json *.xml *.py
-
-recursive-include Changelogs/build_packaging *.md *.json *.xml *.log
-recursive-include sponsorscout/tests *.ps1
+recursive-include packtoworkeu/data *.json *.csv *.png *.ico
+recursive-include packtoworkeu/db *.sql
+recursive-include packtoworkeu/insights *.json *.csv

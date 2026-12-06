@@ -5,6 +5,8 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 LUX='careers.essilorluxottica.com'
 TABLE_HOSTS={LUX,'jobs.intesasanpaolo.com','jobs.pradagroup.com'}
+from packtoworkeu.scanning.career.successfactors_tiles import HOSTS as TILE_HOSTS
+SUCCESSFACTORS_DETAIL_HOSTS = TABLE_HOSTS | TILE_HOSTS
 
 def result_range(html):
     # This label belongs to the search table, not a number in the footer.
@@ -19,7 +21,8 @@ def lux_page(html,url):
     for tr in re.findall(r'<tr\b[^>]*class=["\']data-row["\'][^>]*>(.*?)</tr>',html,re.I|re.S):
         p=_Page(url);p.feed(tr);p.close()
         if len(p.jobs)==1:
-            u,t=next(iter(p.jobs.items()));rows[u]=dict(job_url=u,job_title=t,location_hint=' '.join(p.loc.split()),posting_location_field=bool(p.loc),extraction_method='successfactors_table')
+            u,t=next(iter(p.jobs.items()));loc_clean=' '.join(p.loc.split())
+            rows[u]=dict(job_url=u,job_title=t,location_hint=loc_clean,posting_location_field=bool(loc_clean),extraction_method='successfactors_table')
     p=_Page(url,pager=True);p.feed(html);p.close();return rows,p.links
 
 
@@ -99,7 +102,9 @@ def lux_listing(seed,first,fetch,check,cap=250,*,cursor=None,save=None):
 
 def detail_host(url):
     p=urlsplit(url)
-    return (p.scheme=='https' and ((p.netloc in TABLE_HOSTS and re.fullmatch(r'/job/[^/]+/\d+/?',p.path)) or
+    return (p.scheme=='https' and ((p.netloc in SUCCESSFACTORS_DETAIL_HOSTS and re.fullmatch(r'/job/[^/]+/\d+/?',p.path)) or
+            (p.netloc=='jobs.ikea.com' and re.fullmatch(r'/en/job/[^/]+/[^/]+/\d+/\d+',p.path)) or
+            (p.netloc=='www.ferrerocareers.com' and re.fullmatch(r'/int/en/jobs/[^/]+/?',p.path)) or
             (p.netloc=='www.hamilton-barnes.com' and p.path.startswith('/candidates/job/')) or
             (p.netloc=='ic-resources.com' and re.fullmatch(r'/[a-z]{2}/jobs/[^/]+-\d+/?',p.path))))
 
@@ -110,7 +115,7 @@ class _Detail(HTMLParser):
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
         if tag=='link' and 'canonical' in (a.get('rel') or '').split():self.canon.append(a.get('href') or '')
-        if tag=='script' and a.get('type')=='application/ld+json':self.ld=[]
+        if tag=='script' and (a.get('type') or '').split(';',1)[0].strip().lower()=='application/ld+json':self.ld=[]
         if tag=='meta' and a.get('itemprop') in ('addressCountry','addressLocality','streetAddress','hiringOrganization'):self.place[a['itemprop']]=a.get('content') or ''
         if self.depth:
             if tag=='span':self.depth+=1
@@ -132,7 +137,7 @@ def proven_detail(url,final,html):
     if not detail_host(url) or final.rstrip('/')!=url.rstrip('/'):return None
     p=_Detail();p.feed(html);p.close()
     if not p.canon or any(urljoin(final,u).rstrip('/')!=url.rstrip('/') for u in p.canon):return None
-    if urlsplit(url).netloc in TABLE_HOSTS:
+    if urlsplit(url).netloc in SUCCESSFACTORS_DETAIL_HOSTS:
         if p.started!=1 or p.depth:return None
         desc='\n'.join(' '.join(x.split()) for x in ''.join(p.text).splitlines() if x.strip());loc=', '.join(filter(None,(p.place.get('addressLocality'),p.place.get('addressCountry')))) or p.place.get('streetAddress','');org=p.place.get('hiringOrganization','')
     else:

@@ -20,19 +20,6 @@ Insights to reach lower controls and charts.*
 
 # 🇬🇧 English
 
-## Latest Career reliability update
-
-The current source includes safer identity-matched description capture, deadline and pagination handling, explicit empty-result checks, and Italian role-title validation. **These repairs do not certify 90–95% portal reliability.** Seed URLs were not changed by this repair patch.
-
-- **Coverage:** 516 enabled Career rows represent 501 literal URLs and **512 configurations** when provider, board, country and scope are included. Aliases do not justify merging different scopes.
-- **Completed application evidence:** Lavazza saved all 14 proven descriptions exactly; Angelini returned an explicitly verified empty listing. Esselunga accepted 43/45 before the title fix; its live rerun is not certified. TIM remained incomplete. The later 17-configuration cohort stopped without final results and is not counted.
-- **Interpretation:** 2/512 configurations have completed positive evidence in the consolidated scorecard (**0.39% verified coverage**, not an estimate that the remaining portals fail).
-- **Tests:** 55 new focused tests pass. The full suite records **2,624 passed, 182 skipped, 12 failed**; all 12 failures also reproduce against the saved pre-repair scanner/common modules. The suite is not fully green.
-
-A saved job, a readable description, a complete listing and a description stored with capture proof are separate outcomes. A blocked page or unknown zero-row result is not a verified empty listing. This update does not certify an installed application or a Windows installer.
-
-See the [repair and evidence report](docs/CAREER_RELIABILITY_V1.md), [configuration scorecard](seed-review/career-reliability/career-reliability-scorecard.csv), and [technical guide](PacktoWorkEU_codebase_guide.md). Existing installations retain their own seed copies; do not overwrite custom seeds to apply a runtime repair.
-
 ## Insights: Skills by job title
 
 Enter `Analyst`, `SDE`, `Project Manager`, or another title in **Insights → Skills by job title**. Role match finds words in titles, including seniority variants and selected software-engineering aliases. For broader roles use a wildcard (`*sales*manager*`); choose Regex for patterns such as `\b(project|programme?)\s+manager\b`. Country and source apply, but clicking a chart elsewhere does not change this panel.
@@ -50,9 +37,8 @@ The two lists show the top 25 technical and soft skills **mentioned** in saved d
 
 **Read the counts separately.** A posting can be listed and saved without a readable description. A readable description may have been reused rather than freshly saved. “Unattempted” means no read was made; it does not mean blocked, expired, or no sponsorship. An HTTP refusal is not proof that the employer has no openings.
 
-**Seeds:** The bundled defaults contain 99 ATS rows and 516 active Career rows (plus 48 comments). The checked import preserved every manually supplied careers URL and its order. An earlier cross-file audit found four routes with the same URL, country and scope; those overlaps were retained. The scanner does not automatically suppress such cross-file overlaps. Existing installations use their own seed copies; review changes in Data Management rather than overwriting your files.
+**Seeds:** Bundled defaults contain 99 ATS rows and 516 active Career rows (plus 48 comment rows). Existing installations use editable user copies. Manage them through Data Management and preserve customized files when updating.
 
-**Build status:** These instructions describe the working source, not every installer labelled 0.3.0. The Linux package was tested on individual routes; a final improvement across the entire 150-route campaign has not been established. See the [change log](CHANGELOG.md) for the measured results and open items.
 
 ## 📖 Contents
 
@@ -66,6 +52,7 @@ The two lists show the top 25 technical and soft skills **mentioned** in saved d
 - [More Help](#more-help)
 - [Where Your Data Lives](#-where-your-data-lives)
 - [Troubleshooting](#-troubleshooting)
+  - [Known limitation: Cloudflare verification loops](#known-limitation-intermittent-cloudflare-verification-loops)
 - [Building From Source](#-building-from-source)
 - [Requirements](#-requirements)
 - [License](#-license)
@@ -307,8 +294,8 @@ Re-enter an existing note before a status-only save if you want to keep it.
 
 The everyday row is **Scan Now**, **Custom Scan**, **Resume**, **Pause**, **Stop**.
 Buttons enable/disable according to the current worker and saved checkpoint.
-**Pause** suspends work cooperatively; **Stop** asks it to finish safely and retain
-saved work. **Resume** continues the original campaign, not a newly selected scope.
+**Pause** suspends work cooperatively; **Stop** immediately terminates the scan
+worker and its owned processes. Already committed jobs are retained. **Resume** continues the original campaign, not a newly selected scope.
 
 During work, separate portal and JD labels/bars, **Active portal workers** and
 **Live scan output** show activity. Portal tasks reaching 100% includes partial
@@ -322,13 +309,14 @@ subsets of unresolved, not extra jobs to add to it.
 
 **Scan History** remains visible below (scroll if necessary). Select a run before
 **View Per-Company Log** or **Download Scan Log**. The tab opens with
-**Advanced maintenance and diagnostics** collapsed. Expand it for **Browser setup**, **High-Performance
-Mode**, **Read saved descriptions again (next new run only)**, **Review alias
-merges**, **Clear Stale Data**, **Clear Scan Data**, **Review Quarantine**,
-**Review data quality** and **Job Availability Check**. The availability **Run**
-checks the chosen sample size; it is separate from forcing description rereads.
-Maintenance is explicit, not an automatic scan step. Back up before destructive
-cleanup. High-Performance Mode is optional; it does not guarantee speed on old PCs.
+**Advanced maintenance and diagnostics** collapsed. **High-Performance Mode** stays visible
+with the Scanner controls; expand Advanced for **Browser setup**, **Read saved
+descriptions again (next new run only)**, **Review alias merges**, **Clear Stale
+Data**, **Clear Scan Data**, **Review Quarantine**, **Review data quality** and
+**Job Availability Check**. The availability **Run** checks the chosen sample
+size; it is separate from forcing description rereads. Maintenance is explicit,
+not an automatic scan step. Back up before destructive cleanup. High-Performance
+Mode is optional; it does not guarantee speed on old PCs.
 
 <img src="assets/scanning_tool.png" alt="Tools idle: everyday scan controls, separate waiting progress, history and collapsed Advanced" width="860">
 
@@ -435,8 +423,9 @@ To check a company you just edited, select it here instead of scanning every lis
 ### Pause, stop and resume
 
 - **Pause** suspends work at a safe point; use the same control to continue.
-- **Stop** requests a safe end and retains successfully saved jobs and a checkpoint.
-  A current network operation may need time to return.
+- **Stop** force-stops the scan worker and its owned browser processes immediately,
+  without waiting for network requests or executor shutdown. Already committed jobs
+  are kept; an unfinished posting or unwritten batch can be collected on Resume.
 - **Resume** continues the original saved campaign, including its selected companies,
   source phases and reread policy. It does not add newly edited companies.
 - Start a new Custom Scan when you want a different selection or policy.
@@ -502,6 +491,14 @@ not collect jobs or transfer that browser's session to the app.
 Job links that leave through a redirect (common on aggregator boards) are
 followed and read when the landing page provably shows the same job that was
 clicked; a redirect to a different job is still never read as that posting.
+
+**Cloudflare and similar verification limits.** PacktoWorkEU does not
+automatically solve or bypass Cloudflare challenges or other human-verification
+checks. A confirmed challenge means the page could not be read; it is not proof
+that the board has no vacancies. A plain HTTP 403 or 429 alone is not enough to
+identify a Cloudflare challenge. If no step is available for you to complete, or
+the page keeps looping, save/stop and resume later; `unverified_empty` remains
+an unverified result, not a verified empty listing.
 
 ### Continue a saved Assisted batch
 
@@ -620,6 +617,18 @@ an uninstall; for deliberate irreversible account cleanup, after backups, run
 
 ## 🧰 Troubleshooting
 
+### Known limitation: intermittent Cloudflare verification loops
+
+Cloudflare or similar anti-bot checks can appear unpredictably on some otherwise
+unrelated sites, including sites that worked on a previous visit. Sometimes the
+verification page repeats after **Continue after verification** or offers no
+step that can be completed. This is external site behavior; PacktoWorkEU does not
+solve or bypass these checks. Affected listings or job descriptions may remain
+unread and be reported as partial, `unverified_empty` or `Unknown`—that does not
+mean the site has no vacancies. If a challenge keeps looping, save/stop and try
+again later; in Assisted Ingestion, skip a stuck job-detail tab rather than
+repeating the same check indefinitely.
+
 **The Dashboard looks empty after a scan.** Click **Refresh**. If still empty,
 check the newest **Scan History** row — an `error` status, or failures in its
 log, shows which companies returned nothing.
@@ -664,8 +673,8 @@ PacktoWorkEU sizes its browser pool from your CPU/RAM, runs at below-normal
 priority, and blocks images/fonts/media while crawling. The Dashboard stays
 usable. You do not have to wait it out — press **Pause** to suspend the scan
 at cooperative checkpoints (saved work is retained) and click the same button
-again to request continuation. **Stop** ends the run and keeps everything found,
-and **Resume** later continues the unfinished companies, even after restarting
+again to request continuation. **Stop** terminates the scan process immediately,
+keeping already committed jobs. **Resume** later continues the unfinished companies, even after restarting
 the app.
 
 **A portal is blocked by human verification.** Normal/custom scans finish
@@ -736,7 +745,7 @@ After moving to a new checkout, reinstall `-e .` in the intended venv so an olde
 editable install does not point at the wrong source folder. No source update
 requires deleting your database.
 
-### Optional native packaging and tests
+### Optional native packaging
 
 You do not need the following build steps to run from a terminal/venv.
 
@@ -745,12 +754,10 @@ You do not need the following build steps to run from a terminal/venv.
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt   # runtime + pyinstaller (used by the build scripts)
-pip install -e ".[dev]"          # pytest, for the test suite
 ```
 
 `requirements.txt` is what the build scripts (`build_exe.ps1`, `build_deb.sh`,
 `build_rpm.sh`) consume, so it must keep `pyinstaller`. The `.[dev]` extra adds
-`pytest` for the suite; `pip install -e .` alone is enough if you only want to
 run the app.
 
 Native builds collect the driver but no browser binaries. `--self-check` verifies
@@ -784,8 +791,7 @@ missing fresh installer output is an error, not a successful installer build.
 - If the exact build-output app is open, close it and retry. No global force-kill
   is performed. Installer uninstall likewise requires the installed app closed.
 
-All three builders consume `PacktoWorkEU.spec`, filter application tests before
-collection, retain runtime metadata/Qt plugins, audit for accidentally bundled
+All three builders consume `PacktoWorkEU.spec`, retain runtime metadata/Qt plugins, audit for accidentally bundled
 browsers and check the final payload. No browser is bundled or downloaded.
 
 **Linux package (Debian / Ubuntu):**
@@ -820,10 +826,7 @@ set e.g. `RPM_COMPRESSION=w1.xzdio ./build_rpm.sh`. Like the
 other two scripts it leaves `dist/` alone apart from its own output, so the
 `.exe`, `.deb` and `.rpm` can be built side by side.
 
-**Tests:**
-```bash
-python -m pytest packtoworkeu/tests
-```
+
 
 ---
 
@@ -842,7 +845,6 @@ python -m pytest packtoworkeu/tests
 - Python 3.10 or newer to run from source (packaged installers do not require Python)
 - Runtime: **PySide6-Essentials** (not the full meta-package), **requests**, **truststore**, **playwright** (`requirements.txt`)
 - A compatible, explicitly selected Chromium-family browser; optional confirmed app-managed full Chromium
-- Dev/test: **pytest**, **pyinstaller** (`pip install ".[dev]"`)
 - Linux packaging: `python3`, `python3-venv`, and `dpkg` (`sudo apt install python3-venv`); `rpmbuild` for the `.rpm` (`sudo dnf install rpm-build` / `sudo apt install rpm`)
 - No automatic browser downloads; the legacy auto-install environment switch is ignored
 
@@ -861,16 +863,6 @@ Source and attribution details are included in `packtoworkeu/data/location_place
 
 # 🇮🇹 Italiano
 
-## Ultimo aggiornamento: affidabilità dei portali Career
-
-Il sorgente attuale migliora l’acquisizione delle descrizioni associate all’annuncio corretto, le scadenze delle richieste, la paginazione, i risultati vuoti verificati e il riconoscimento dei titoli professionali italiani. **Non certifica un’affidabilità del 90–95%.** La patch non modifica gli URL dei seed.
-
-Le 516 righe Career attive corrispondono a 501 URL letterali e **512 configurazioni** considerando provider, board, paese e ambito. Le verifiche applicative completate confermano Lavazza (14 descrizioni salvate integralmente con prova) e Angelini (elenco esplicitamente vuoto). Esselunga aveva accettato 43/45 annunci prima della correzione dei titoli; la nuova esecuzione completa non è certificata. TIM rimane incompleto. Il successivo gruppo di 17 configurazioni si è interrotto senza risultati finali e non viene conteggiato.
-
-La copertura verificata è quindi **2/512 (0,39%)**, non una stima della percentuale di portali funzionanti. I 55 nuovi test mirati passano; la suite completa registra **2.624 superati, 182 saltati e 12 falliti**. Tutti i 12 fallimenti si riproducono anche con i moduli scanner/common precedenti alla riparazione. Nessuna certificazione dell’installer Windows o dell’app installata è implicita.
-
-Consulta il [rapporto con limiti e risultati](docs/CAREER_RELIABILITY_V1.md) e la [tabella delle configurazioni](seed-review/career-reliability/career-reliability-scorecard.csv). Un rifiuto HTTP o zero annunci senza prova non equivalgono a un elenco vuoto verificato. Conserva i seed personalizzati delle installazioni esistenti.
-
 ## Approfondimenti: competenze per titolo di lavoro
 
 Cerca un titolo, ad esempio `Analyst` o `SDE`, oppure usa caratteri jolly (`*sales*manager*`) o una regex. Paese e fonte delimitano gli annunci attivi e non scaduti. Le due classifiche contano una volta per annuncio le competenze tecniche e trasversali menzionate nelle descrizioni analizzate. I testi precedenti senza prova di acquisizione sono facoltativi. Passa il puntatore su una competenza per leggere esempi. Non serve una nuova scansione.
@@ -883,7 +875,7 @@ Cerca un titolo, ad esempio `Analyst` o `SDE`, oppure usa caratteri jolly (`*sal
 
 Annunci trovati, annunci salvati, descrizioni leggibili e descrizioni appena salvate sono conteggi diversi. Una lettura non tentata non indica un blocco né l’assenza di sponsorizzazione. Un rifiuto HTTP non dimostra che non ci siano posti disponibili.
 
-I file predefiniti contengono 99 righe ATS e 516 righe Career attive, più 48 commenti. Gli URL verificati manualmente sono rimasti invariati e nello stesso ordine. Una precedente verifica aveva individuato quattro percorsi con lo stesso URL, paese e ambito in entrambi i file; tali sovrapposizioni sono state conservate. Le installazioni esistenti usano le proprie copie. La verifica su singoli portali non certifica l’intera campagna di 150 percorsi; consulta il [registro delle modifiche](CHANGELOG.md).
+I file predefiniti contengono 99 righe ATS e 516 righe Career attive, più 48 righe di commento. Le installazioni esistenti usano copie modificabili: gestiscile da Gestione dati e conserva i file personalizzati durante gli aggiornamenti.
 
 ## 📖 Indice
 
@@ -897,6 +889,7 @@ I file predefiniti contengono 99 righe ATS e 516 righe Career attive, più 48 co
 - [Altre informazioni](#altre-informazioni)
 - [Dove Sono i Tuoi Dati](#-dove-sono-i-tuoi-dati)
 - [Risoluzione Problemi](#-risoluzione-problemi)
+  - [Limitazione nota: loop Cloudflare intermittenti](#limitazione-nota-loop-intermittenti-di-verifica-cloudflare)
 - [Compilare dai Sorgenti](#-compilare-dai-sorgenti)
 - [Requisiti](#-requisiti)
 - [Licenza](#-licenza)
@@ -1159,8 +1152,9 @@ inconcludenti sono sottoinsiemi delle irrisolte, non righe aggiuntive.
 
 La cronologia resta sotto: scorri e seleziona un'esecuzione prima di **Vedi
 Registro per Azienda** o **Scarica Registro di Scansione**.
-**Manutenzione e diagnostica avanzate** parte chiusa. Dentro ci sono **Configurazione browser**, modalità
-alte prestazioni, rilettura delle descrizioni solo per la prossima nuova esecuzione,
+**Manutenzione e diagnostica avanzate** parte chiusa. La modalità **Alte prestazioni**
+resta visibile con i comandi dello Scanner; dentro Advanced ci sono **Configurazione
+browser**, rilettura delle descrizioni solo per la prossima nuova esecuzione,
 revisione fusioni alias, pulizia dati obsoleti/di scansione, quarantena, revisione
 qualità e controllo disponibilità. Il controllo disponibilità di un campione
 è distinto dalla rilettura delle JD. Le operazioni di manutenzione sono esplicite;
@@ -1342,6 +1336,15 @@ aggregatori) vengono seguiti e letti quando la pagina di destinazione mostra in
 modo dimostrabile la stessa offerta selezionata; un reindirizzamento verso
 un'offerta diversa non viene mai letto come se fosse quella selezionata.
 
+**Cloudflare e limiti di verifica simili.** PacktoWorkEU non risolve né aggira
+automaticamente le challenge di Cloudflare o altri controlli di verifica umana.
+Una challenge confermata indica che la pagina non è stata leggibile; non prova
+che il portale non abbia offerte. Un semplice HTTP 403 o 429 non basta per
+identificare una challenge Cloudflare. Se non c'è un passaggio che puoi
+completare o la pagina continua a ripetersi, salva/interrompi e riprendi più
+tardi: `unverified_empty` resta un risultato non verificato, non un elenco
+verificato come vuoto.
+
 ### Continuare un lotto assistito salvato
 
 Espandi **Opzioni avanzate**. Seleziona azienda e URL esatto corrispondenti, usa
@@ -1460,6 +1463,19 @@ irreversibile volontaria dell’account, dopo il backup, usa
 
 ## 🧰 Risoluzione Problemi
 
+### Limitazione nota: loop intermittenti di verifica Cloudflare
+
+I controlli anti-bot di Cloudflare o servizi simili possono comparire in modo
+imprevedibile su siti diversi, anche su portali che funzionavano in una visita
+precedente. A volte la pagina di verifica ricompare dopo **Continua dopo la
+verifica** oppure non offre alcun passaggio completabile. È un comportamento
+esterno del sito: PacktoWorkEU non risolve né aggira questi controlli. Gli elenchi
+o le descrizioni interessati possono restare non letti e risultare parziali,
+`unverified_empty` o `Unknown`: ciò non significa che il sito non abbia offerte.
+Se la verifica continua a ripetersi, salva/interrompi e riprova più tardi;
+nell'Acquisizione assistita, salta la scheda di dettaglio bloccata invece di
+ripetere lo stesso controllo senza fine.
+
 **Il Pannello sembra vuoto dopo una scansione.** Clicca **Aggiorna**. Se è
 ancora vuoto, controlla l'ultima riga della **Cronologia Scansioni**: uno stato
 `error`, o errori nel registro, indicano quali aziende non hanno restituito
@@ -1506,7 +1522,7 @@ inferiore al normale e blocca immagini/font/media. Il Pannello resta
 utilizzabile. Non devi aspettare tutto: premi **Pausa** per sospendere la
 scansione a un punto cooperativo (i dati già salvati restano) e clicca di nuovo
 lo stesso pulsante per richiedere la continuazione. **Ferma** termina l'esecuzione
-mantenendo tutto ciò che è stato trovato, e **Riprendi** più tardi continua le
+conservando gli annunci già salvati nel database, e **Riprendi** più tardi continua le
 aziende non finite, anche dopo aver riavviato l'app.
 
 **Un portale richiede la verifica umana.** Le scansioni normali/personalizzate
@@ -1583,7 +1599,6 @@ I passaggi di compilazione sotto non servono per avviare l'app dal terminale.
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt   # runtime + pyinstaller (usati dagli script di build)
-pip install -e ".[dev]"          # pytest, per la suite di test
 ```
 
 Le build includono il driver, non i browser. `--self-check` verifica dipendenze e
@@ -1656,7 +1671,6 @@ con il proprio output, quindi `.exe`, `.deb` e `.rpm` possono convivere.
 
 **Test:**
 ```bash
-python -m pytest packtoworkeu/tests
 ```
 
 ---
@@ -1676,7 +1690,6 @@ python -m pytest packtoworkeu/tests
 - Python 3.10 o successivo per eseguire dai sorgenti (gli installer non richiedono Python)
 - Runtime: **PySide6-Essentials** (non il meta-pacchetto completo), **requests**, **truststore**, **playwright** (`requirements.txt`)
 - A compatible, explicitly selected Chromium-family browser; optional confirmed app-managed full Chromium
-- Solo sviluppo/test: **pytest**, **pyinstaller** (`pip install ".[dev]"`)
 - Pacchetto Linux: `python3`, `python3-venv` e `dpkg` (`sudo apt install python3-venv`); `rpmbuild` per il `.rpm` (`sudo dnf install rpm-build` / `sudo apt install rpm`)
 - Nessun download automatico; la vecchia variabile di auto-installazione viene ignorata
 

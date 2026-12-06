@@ -1,0 +1,1059 @@
+{
+  "format": 1,
+  "modules": {
+    "packtoworkeu": {
+      "path": "packtoworkeu/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.application": {
+      "path": "packtoworkeu/application/__init__.py",
+      "sha256": "60a403aba6fa45a7452a81c212bb04a1a61e310b028ad5e5be40358a1756f80f"
+    },
+    "packtoworkeu.application.scan_coordinator": {
+      "path": "packtoworkeu/application/scan_coordinator.py",
+      "sha256": "55011ef1ce2695ab9018886b5145210beb1a3910b622185d9cadbf10041e22af"
+    },
+    "packtoworkeu.application.scan_process": {
+      "path": "packtoworkeu/application/scan_process.py",
+      "sha256": "78eabe4dd56edd3b32e0d16d5ba06541eb60f0d840161022fd6e0fa76af21917"
+    },
+    "packtoworkeu.application.scan_progress": {
+      "path": "packtoworkeu/application/scan_progress.py",
+      "sha256": "809cf09ba390bdee1af6bb127dc65288d8724c3929742e51098ea11481618e28"
+    },
+    "packtoworkeu.application.scan_scope": {
+      "path": "packtoworkeu/application/scan_scope.py",
+      "sha256": "37e9797ec41566f24f7d49e4d79bfcd8c5b7006d9e83c183853541f7ec65b981"
+    },
+    "packtoworkeu.application.seed_manager": {
+      "path": "packtoworkeu/application/seed_manager.py",
+      "sha256": "9a80853c07b1bbfced4c5de6fc72a62b44ccd5e719c72e1558692add55bafee2"
+    },
+    "packtoworkeu.core": {
+      "path": "packtoworkeu/core/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.core.activity": {
+      "path": "packtoworkeu/core/activity.py",
+      "sha256": "c4c3ce75b029d9a74f9eed0e1276825645a97ad28e692dce214afd9a339fdf85"
+    },
+    "packtoworkeu.core.assisted_control": {
+      "path": "packtoworkeu/core/assisted_control.py",
+      "sha256": "6e31ec9a94340dc5aa101edae5f1034757a1df7b4328ce4a947c2a36f45c9003"
+    },
+    "packtoworkeu.core.assisted_resume": {
+      "path": "packtoworkeu/core/assisted_resume.py",
+      "sha256": "1c29b701a809307bc6bb243c94dfa6076a549fe6a91e5ab76d423e99aad97a61"
+    },
+    "packtoworkeu.core.assisted_workflow": {
+      "path": "packtoworkeu/core/assisted_workflow.py",
+      "sha256": "6532c3f737204ab607c412c7f690416c55f4180ce2cf98fb05abe28b2ddc4440"
+    },
+    "packtoworkeu.core.ats_detection": {
+      "path": "packtoworkeu/core/ats_detection.py",
+      "sha256": "9c22a8c32f24aab4c15fe2bfcc600fcc0cc85740c7fb74b14ac1b3c813a4612a"
+    },
+    "packtoworkeu.core.blocked_portals": {
+      "path": "packtoworkeu/core/blocked_portals.py",
+      "sha256": "3f5f4ca06dd5d0fd4561b533e427910047e7e4336253a6d3d3efe029185974c5"
+    },
+    "packtoworkeu.core.browser_evidence": {
+      "path": "packtoworkeu/core/browser_evidence.py",
+      "sha256": "97f5772ffcfdb69880e0409bee79fc3ebc3a9d4a8dabcd9c0013035c17bf483c"
+    },
+    "packtoworkeu.core.country_details": {
+      "path": "packtoworkeu/core/country_details.py",
+      "sha256": "f1ae574b7b6d8c9892f40e9659640d4489fb6cf0dbe7cd68c5d263c2bb27718d"
+    },
+    "packtoworkeu.core.data_review": {
+      "path": "packtoworkeu/core/data_review.py",
+      "sha256": "8d6f386152dfa462edb4fcf72dcb86dbed623b7491bc749e14249b7c89ccafe8"
+    },
+    "packtoworkeu.core.db_tasks": {
+      "path": "packtoworkeu/core/db_tasks.py",
+      "sha256": "f4a0028bad817f44089e7912e2dd645b6af61e842500bbe35ee2983f64529958"
+    },
+    "packtoworkeu.core.dedup": {
+      "path": "packtoworkeu/core/dedup.py",
+      "sha256": "53d9722db5826794e82acc60ef184664320c662d687dddb0435a3df4ca52bd36"
+    },
+    "packtoworkeu.core.http_client": {
+      "path": "packtoworkeu/core/http_client.py",
+      "sha256": "38c5bb141b62b2f2157dd2c00f7f0545fe5d9b5b0f2947f36dd8693d434c17a8"
+    },
+    "packtoworkeu.core.integrity": {
+      "path": "packtoworkeu/core/integrity.py",
+      "sha256": "54735ffbdb1b3078432a7cd8cc4833f9e936584ab20bab109a86672898484cb3"
+    },
+    "packtoworkeu.core.jd_text": {
+      "path": "packtoworkeu/core/jd_text.py",
+      "sha256": "89abd5fd13dd4a1ccf4352f57266e59a0309a4b81e1697cc09ba2b3ca32039f4"
+    },
+    "packtoworkeu.core.job_identity": {
+      "path": "packtoworkeu/core/job_identity.py",
+      "sha256": "ccda600bc9e5db9a9fdfc4ddf88b40c77165ac3e6337ebbb5304296d6ea04dd9"
+    },
+    "packtoworkeu.core.job_metadata": {
+      "path": "packtoworkeu/core/job_metadata.py",
+      "sha256": "3eb42e969ce90fac6db677127143e23c1292ae1792b3004821b1d4d6780579b6"
+    },
+    "packtoworkeu.core.location_country": {
+      "path": "packtoworkeu/core/location_country.py",
+      "sha256": "b9abe3574defdd8ba849ddaeac1848ccaf6db4f3ae184ecf736c7bec2395fb42"
+    },
+    "packtoworkeu.core.location_evidence": {
+      "path": "packtoworkeu/core/location_evidence.py",
+      "sha256": "380e48eb847056eba4926d578c1e59ed172a3e8d896b90e95f53e3c268112ea4"
+    },
+    "packtoworkeu.core.maintenance": {
+      "path": "packtoworkeu/core/maintenance.py",
+      "sha256": "251a8ace0d95283e1d81a018234ea74960d545932c09855b3c3bf7d12f4930f1"
+    },
+    "packtoworkeu.core.normalizer": {
+      "path": "packtoworkeu/core/normalizer.py",
+      "sha256": "c1dafc9011317a4d56b9d0c64c2eb0bbb2809accd048dae74fd55c340f0fb4e2"
+    },
+    "packtoworkeu.core.persistence": {
+      "path": "packtoworkeu/core/persistence.py",
+      "sha256": "b9c6de4e0e17adcd4e44622fae1fed9c43450005ea1c2181c8797fcd39251b4b"
+    },
+    "packtoworkeu.core.place_index": {
+      "path": "packtoworkeu/core/place_index.py",
+      "sha256": "d64aa1c28970f626864c4ca481abc4abf90a59b833c4712bd64cd64ca6580432"
+    },
+    "packtoworkeu.core.run_ledger": {
+      "path": "packtoworkeu/core/run_ledger.py",
+      "sha256": "512986dead42e8000a02fc3abc690e2b5bf0ff2a2cda9c708c1b6b13930cb392"
+    },
+    "packtoworkeu.core.saved_details": {
+      "path": "packtoworkeu/core/saved_details.py",
+      "sha256": "4bb24659ddb4ace2ece66e5a8a7a7ad13be28ea6c56be08a501b8b46d83e13bc"
+    },
+    "packtoworkeu.core.session_details": {
+      "path": "packtoworkeu/core/session_details.py",
+      "sha256": "98028f87bc6bcb62e791672d79b9f476427c0d8e2435c96c4fc1ff79d5a8a857"
+    },
+    "packtoworkeu.core.split_careers": {
+      "path": "packtoworkeu/core/split_careers.py",
+      "sha256": "b733c2c8130d15b004621b059d8443342ecdfdee11807f4f5182bbcee9d7d1e2"
+    },
+    "packtoworkeu.core.support_application": {
+      "path": "packtoworkeu/core/support_application.py",
+      "sha256": "658cdf79e844196c752331d0eb5af2e3ea2cb6013d6283d945028eca6983f1fc"
+    },
+    "packtoworkeu.core.url_normalizer": {
+      "path": "packtoworkeu/core/url_normalizer.py",
+      "sha256": "4f7f1e9e42bbf96094f137e31360f8f1f3fc9ac7231f1c7cbca8fcdba5e24f63"
+    },
+    "packtoworkeu.core.verification": {
+      "path": "packtoworkeu/core/verification.py",
+      "sha256": "6e71bcc8fd547a8da25eb22d7042e7e92ebe83ef55d89408bea7d789c3e49d4b"
+    },
+    "packtoworkeu.core.verification_service": {
+      "path": "packtoworkeu/core/verification_service.py",
+      "sha256": "15483271a692eb83e06ed9801cb18b7de98609efb25f68b1d29d2741706b04b3"
+    },
+    "packtoworkeu.core.workload_evidence": {
+      "path": "packtoworkeu/core/workload_evidence.py",
+      "sha256": "28700241684cdfcb2827a81e96feade03e3542d43fbc68ad930c223765a52ccf"
+    },
+    "packtoworkeu.db": {
+      "path": "packtoworkeu/db/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.db.database": {
+      "path": "packtoworkeu/db/database.py",
+      "sha256": "e3a6e734ab7263a73cb069ccda7968391aab7199f3f778c8a13b3aed20137de5"
+    },
+    "packtoworkeu.db.migrate_countries": {
+      "path": "packtoworkeu/db/migrate_countries.py",
+      "sha256": "d59acf43a206ea529c1ff233e9fbf318eda120efe1cca0310ea27cf9569230db"
+    },
+    "packtoworkeu.i18n": {
+      "path": "packtoworkeu/i18n.py",
+      "sha256": "152fb14c3f6b23b2187cb3ebc7dce0b840feafb01caa8a04c6e65c986fb62d95"
+    },
+    "packtoworkeu.insights": {
+      "path": "packtoworkeu/insights/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.insights.cube": {
+      "path": "packtoworkeu/insights/cube.py",
+      "sha256": "4603e69fc42d1b2e65eef4d7fce228b7a0b0698eb8b027fdcb823538bc3a1db1"
+    },
+    "packtoworkeu.insights.queries": {
+      "path": "packtoworkeu/insights/queries.py",
+      "sha256": "29ddadc7f694c6804b00ad611b4df2068d44aabea674b60787e0b2b64dac23b1"
+    },
+    "packtoworkeu.insights.role_skills": {
+      "path": "packtoworkeu/insights/role_skills.py",
+      "sha256": "08532e6f91e50c991451e9f8cf3aa259b6789d65237a7aa0d8e416d0aad36769"
+    },
+    "packtoworkeu.insights.terms": {
+      "path": "packtoworkeu/insights/terms.py",
+      "sha256": "0f2d9d91f17932f5e62c9cf53218ea007577cdc4124a992b8a88910df75d139d"
+    },
+    "packtoworkeu.main": {
+      "path": "packtoworkeu/main.py",
+      "sha256": "7c1798b56a0aa5f31d22a43b9e6bc2098524a4ccba9a293046f7a90cd543db09"
+    },
+    "packtoworkeu.models": {
+      "path": "packtoworkeu/models/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.models.job": {
+      "path": "packtoworkeu/models/job.py",
+      "sha256": "e981f182fb30183beeac81b0d00deefcdce44dd5ffbdb1b68f2e3fb820293ecc"
+    },
+    "packtoworkeu.paths": {
+      "path": "packtoworkeu/paths.py",
+      "sha256": "f8e08bc9eb998580a672bbe6aa87b2270a7b856c4381394ee76172eaf74a23ab"
+    },
+    "packtoworkeu.scanning": {
+      "path": "packtoworkeu/scanning/__init__.py",
+      "sha256": "92b8f28459290a121f87f68dfda901a5aed12430bd244fe1db7a8e7e0290893d"
+    },
+    "packtoworkeu.scanning.access_readiness": {
+      "path": "packtoworkeu/scanning/access_readiness.py",
+      "sha256": "4afe486577e08f18cc0d9e541604b80e08486cb771b4f03f4a03fe5a5f2f2b76"
+    },
+    "packtoworkeu.scanning.ats": {
+      "path": "packtoworkeu/scanning/ats/__init__.py",
+      "sha256": "afa0aebf2c885d987ea1f8ed1554e35c6d9fe26bc5e281c6b56899c82b32df52"
+    },
+    "packtoworkeu.scanning.ats.ats_scanner": {
+      "path": "packtoworkeu/scanning/ats/ats_scanner.py",
+      "sha256": "fb9edc0965185b07812f59167898c4e4c88ad7321955a91e3a2288e429f26b17"
+    },
+    "packtoworkeu.scanning.ats.bol_descriptions": {
+      "path": "packtoworkeu/scanning/ats/bol_descriptions.py",
+      "sha256": "57f547ebd5a8bb5138f0ae2692bd887680b8592237d5f67fadf22522a78f7792"
+    },
+    "packtoworkeu.scanning.ats.verified_routes": {
+      "path": "packtoworkeu/scanning/ats/verified_routes.py",
+      "sha256": "685c08cccdff49c24383f07d61411451828ad0c807d589466c4049991f28b14d"
+    },
+    "packtoworkeu.scanning.career": {
+      "path": "packtoworkeu/scanning/career/__init__.py",
+      "sha256": "429218bd664ac6b4dd125ef3f8b174ee77bd4632c3dc9ad75f73511abda8d9d0"
+    },
+    "packtoworkeu.scanning.career.bulgari": {
+      "path": "packtoworkeu/scanning/career/bulgari.py",
+      "sha256": "2e5870c3d7691896ac072c3f3773e2b2057a7dd6fa4f568b6fa199bcb0d83a96"
+    },
+    "packtoworkeu.scanning.career.career_scanner": {
+      "path": "packtoworkeu/scanning/career/career_scanner.py",
+      "sha256": "6ba1750a08a1511835298f76a855e8eaa9db3282a3428f9737475840260a2a44"
+    },
+    "packtoworkeu.scanning.career.evidence": {
+      "path": "packtoworkeu/scanning/career/evidence.py",
+      "sha256": "2c75c234c096470e338b2e82e8a3fa44769c3c3b91c795d843635dc31b11d16f"
+    },
+    "packtoworkeu.scanning.career.generali": {
+      "path": "packtoworkeu/scanning/career/generali.py",
+      "sha256": "65c2555ae647f9d098661c1f5bdc018e8d43e75197078de0ebd5a7dd9b82cf4e"
+    },
+    "packtoworkeu.scanning.career.http_schedule": {
+      "path": "packtoworkeu/scanning/career/http_schedule.py",
+      "sha256": "85d4f3c2631ad3d603e6c11103ba84d5a03a235e817aaf4f1570b4d3bce0d72f"
+    },
+    "packtoworkeu.scanning.career.ikea_published": {
+      "path": "packtoworkeu/scanning/career/ikea_published.py",
+      "sha256": "90fea11e14350dd06d0c49e01f8877c402acf5fd36a8e72d9d9f70fe45e321bc"
+    },
+    "packtoworkeu.scanning.career.italian_paged": {
+      "path": "packtoworkeu/scanning/career/italian_paged.py",
+      "sha256": "aa012bcc7d954e9d498c5c48d8df662f6566ffbc8e0520c4ae00ef9944fbef78"
+    },
+    "packtoworkeu.scanning.career.large_boards": {
+      "path": "packtoworkeu/scanning/career/large_boards.py",
+      "sha256": "8659a5aff6af569a0fd8dd805cfd533a3ac3c21a37d6123883836d4b8938433d"
+    },
+    "packtoworkeu.scanning.career.native_boards": {
+      "path": "packtoworkeu/scanning/career/native_boards.py",
+      "sha256": "4a97b6f93e2dcae6bc9382b01738d3eaae50641d62b09bd132d186fd3725cb4e"
+    },
+    "packtoworkeu.scanning.career.oracle_public": {
+      "path": "packtoworkeu/scanning/career/oracle_public.py",
+      "sha256": "7baa48f9f7f39dda0d5a3d881d7ef9785c96f6ff55307d3cd9b415e466fd9ac1"
+    },
+    "packtoworkeu.scanning.career.posting_fields": {
+      "path": "packtoworkeu/scanning/career/posting_fields.py",
+      "sha256": "628e75725d2456f53d3ac3dd41908b12f3cd8a48e753e465684cdd0de5c9c051"
+    },
+    "packtoworkeu.scanning.career.primary_capture": {
+      "path": "packtoworkeu/scanning/career/primary_capture.py",
+      "sha256": "cf917652ce7322208a21d4dcebdc3a1f5419d771af575d35757c351626240741"
+    },
+    "packtoworkeu.scanning.career.published_detail": {
+      "path": "packtoworkeu/scanning/career/published_detail.py",
+      "sha256": "dcb58e6f4e63ade07a3d757abbcc97f975fe8920f88333955905159ca867c441"
+    },
+    "packtoworkeu.scanning.career.reliability": {
+      "path": "packtoworkeu/scanning/career/reliability.py",
+      "sha256": "5eb6f1d18a135d60c17c897d9cef53fb0f747a213de858d47075d64af0e9f740"
+    },
+    "packtoworkeu.scanning.career.successfactors_tiles": {
+      "path": "packtoworkeu/scanning/career/successfactors_tiles.py",
+      "sha256": "3a44fefd8843b144d797fa1212de9b38d2cb651d80c8b5db726f3748859acc8c"
+    },
+    "packtoworkeu.scanning.common": {
+      "path": "packtoworkeu/scanning/common.py",
+      "sha256": "91af67c04ba25a890ce85ccab120ff328f3b2f32cf14e00e66153a9829373bac"
+    },
+    "packtoworkeu.scanning.detail_backlog": {
+      "path": "packtoworkeu/scanning/detail_backlog.py",
+      "sha256": "0472984a659fcfb21b4ec82204f1aaee88fa91b034a0a86da94642e7108ab3bc"
+    },
+    "packtoworkeu.scanning.detail_state": {
+      "path": "packtoworkeu/scanning/detail_state.py",
+      "sha256": "53529af82b9e42d41e4eeb1ccb5b48280e46316c5847415b332a009c713c69f7"
+    },
+    "packtoworkeu.scanning.jd_support": {
+      "path": "packtoworkeu/scanning/jd_support.py",
+      "sha256": "98478f81bae5bd727bd8eb69e2e108893fed9a18e907c516238f7326853363b2"
+    },
+    "packtoworkeu.scanning.listing_completion": {
+      "path": "packtoworkeu/scanning/listing_completion.py",
+      "sha256": "daba75cba1d1f03f796877cba64a6ed97ff7c1913d8cd50e37e74da7547d2545"
+    },
+    "packtoworkeu.scanning.pipeline": {
+      "path": "packtoworkeu/scanning/pipeline.py",
+      "sha256": "960e6889171400f4143a7af51481e81be11a232dd40a603386fca1cb954b9df6"
+    },
+    "packtoworkeu.scanning.progress_events": {
+      "path": "packtoworkeu/scanning/progress_events.py",
+      "sha256": "70f3c20df364a3fbfacc74b9836ed291e7d5c0a0afb245653dd87642ccc64c6c"
+    },
+    "packtoworkeu.scanning.response_evidence": {
+      "path": "packtoworkeu/scanning/response_evidence.py",
+      "sha256": "b0f68115e894f2dc81ce92dd70c28d5554b0c7cbff2844fc1082bfabe3d9a93c"
+    },
+    "packtoworkeu.scanning.tls_intermediates": {
+      "path": "packtoworkeu/scanning/tls_intermediates.py",
+      "sha256": "e75d43e9751a1960d31603d41e58631a2f7c9fc7c86e3115fcf55b14fce5c4cf"
+    },
+    "packtoworkeu.scripts.backfill_industry": {
+      "path": "packtoworkeu/scripts/backfill_industry.py",
+      "sha256": "89df09b0846ab165f457365a13582b54b4340b9117b282ae1d79d945512d3cea"
+    },
+    "packtoworkeu.scripts.packaging_smoke": {
+      "path": "packtoworkeu/scripts/packaging_smoke.py",
+      "sha256": "0846f42eff3497939e69c21a2b6d2e36dc0784a269d3d8eff5a5fa05178c48bc"
+    },
+    "packtoworkeu.scripts.run_scan": {
+      "path": "packtoworkeu/scripts/run_scan.py",
+      "sha256": "3998d4ad55ba1be6beca65cfb76bb4675ec08fbea17bf66f982ec3c6a4ae0b52"
+    },
+    "packtoworkeu.services": {
+      "path": "packtoworkeu/services/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.services.browser_fetcher": {
+      "path": "packtoworkeu/services/browser_fetcher.py",
+      "sha256": "64ac2fc895f002e6239ef2c51127f32da8e0cb60888ab4b1eb66f9ba7d6e081c"
+    },
+    "packtoworkeu.services.browser_policy": {
+      "path": "packtoworkeu/services/browser_policy.py",
+      "sha256": "ceefd3a58d588510a0f8e20414c15f9f6a8ea141196f590859223fc12b26cb93"
+    },
+    "packtoworkeu.services.data_ownership": {
+      "path": "packtoworkeu/services/data_ownership.py",
+      "sha256": "e6a26ff0608639e15147a1029870e3211eb7a122edcd0e70fa548714ac020e51"
+    },
+    "packtoworkeu.services.runtime_integrity": {
+      "path": "packtoworkeu/services/runtime_integrity.py",
+      "sha256": "378e19826f2f84ce92b8126f26e01b7d3709691d850b68c7dc6a26c78c073603"
+    },
+    "packtoworkeu.ui": {
+      "path": "packtoworkeu/ui/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "packtoworkeu.ui.app": {
+      "path": "packtoworkeu/ui/app.py",
+      "sha256": "0fa5f4f381392cb7e57ecf675b1bb5227579d4b6ee1fcd206db4d2f351b47415"
+    },
+    "packtoworkeu.ui.async_load": {
+      "path": "packtoworkeu/ui/async_load.py",
+      "sha256": "a8ea12b81b7a23573f8eb65552882ca9568bad649bccbc4da9804f5e0845ef29"
+    },
+    "packtoworkeu.ui.browser_setup": {
+      "path": "packtoworkeu/ui/browser_setup.py",
+      "sha256": "1d76d56756b1bdd6eca4f1b5872c5af507594a1b268219db99d3a066a8e85fe7"
+    },
+    "packtoworkeu.ui.data_review": {
+      "path": "packtoworkeu/ui/data_review.py",
+      "sha256": "39d47f7ec39a80d0397220447f2dc1d4afe0c14da17728f7ca1388bcdd391525"
+    },
+    "packtoworkeu.ui.refresh_options": {
+      "path": "packtoworkeu/ui/refresh_options.py",
+      "sha256": "9138c8685008c92912a05f6094cbab674caa94ec78d333545e79dca78829df34"
+    },
+    "packtoworkeu.ui.role_skills": {
+      "path": "packtoworkeu/ui/role_skills.py",
+      "sha256": "72565c2b2ebb24cf5c58c51ccd9cec01831a8746f9cfc4a23f25574264b56ad7"
+    },
+    "packtoworkeu.ui.style": {
+      "path": "packtoworkeu/ui/style.py",
+      "sha256": "b8dc216639c4116dcd928464e641fa2b46759706a762392d88ccc027f69dd073"
+    },
+    "packtoworkeu.ui.tabs": {
+      "path": "packtoworkeu/ui/tabs/__init__.py",
+      "sha256": "b3ff7c3ad717d69fe686a439d9375f3e6479fb70ecaebff2b3d8d48d4efdf7e3"
+    },
+    "packtoworkeu.ui.tabs.applications": {
+      "path": "packtoworkeu/ui/tabs/applications.py",
+      "sha256": "f81b59da3d365bb23b5984db0845ded0fb7f28cc70f7203ae06b66154ae7cbf1"
+    },
+    "packtoworkeu.ui.tabs.assisted_ingestion": {
+      "path": "packtoworkeu/ui/tabs/assisted_ingestion.py",
+      "sha256": "f6059784d22b726b7e0265eee5b39d0c0d58fdb13213b093ffde7058abc30d7b"
+    },
+    "packtoworkeu.ui.tabs.dashboard": {
+      "path": "packtoworkeu/ui/tabs/dashboard.py",
+      "sha256": "e6dd5fd0fdd976e64b189370bcf147d0eb20fb21bf91f5ac787b715e73b9f0f9"
+    },
+    "packtoworkeu.ui.tabs.data_management": {
+      "path": "packtoworkeu/ui/tabs/data_management.py",
+      "sha256": "93f7755543358aa0b9767c0140c7c8c8ab62c587813557d46baf86395524a31f"
+    },
+    "packtoworkeu.ui.tabs.insights": {
+      "path": "packtoworkeu/ui/tabs/insights.py",
+      "sha256": "7d2ba3f5b1bbc6ed4df0b945a0a3357924574f90c6d22ce378d126076578c364"
+    },
+    "packtoworkeu.ui.tabs.search": {
+      "path": "packtoworkeu/ui/tabs/search.py",
+      "sha256": "b862b28182cf91525796741f277f33bb245f7518d14ec6c2459a8f669ff2fdd1"
+    },
+    "packtoworkeu.ui.tabs.tailoring": {
+      "path": "packtoworkeu/ui/tabs/tailoring.py",
+      "sha256": "436daeea3bcc6f31ae530cec429afae2ca91e86c279f3f8d807e2b82a3c5a3d4"
+    },
+    "packtoworkeu.ui.tabs.tools": {
+      "path": "packtoworkeu/ui/tabs/tools.py",
+      "sha256": "1a74c2fa5dc3eb5204d004b374cdd108db1aeeaf25a7d2ca28742cb55347cf51"
+    }
+  },
+  "scanner_imports": [
+    [
+      "packtoworkeu.application",
+      "seed_manager"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "load_plan"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "read_targets"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "remaining_targets"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "retry_plan"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "save_plan"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "share_career_targets"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "target_key"
+    ],
+    [
+      "packtoworkeu.application.scan_scope",
+      "write_seed"
+    ],
+    [
+      "packtoworkeu.core",
+      "persistence"
+    ],
+    [
+      "packtoworkeu.core.activity",
+      "ingestion_task"
+    ],
+    [
+      "packtoworkeu.core.blocked_portals",
+      "_native_append_advance"
+    ],
+    [
+      "packtoworkeu.core.blocked_portals",
+      "blocked_portals_from_summary"
+    ],
+    [
+      "packtoworkeu.core.blocked_portals",
+      "retire_closed_listings"
+    ],
+    [
+      "packtoworkeu.core.browser_evidence",
+      "inspect_page"
+    ],
+    [
+      "packtoworkeu.core.browser_evidence",
+      "public_snapshot"
+    ],
+    [
+      "packtoworkeu.core.browser_evidence",
+      "redact_text"
+    ],
+    [
+      "packtoworkeu.core.browser_evidence",
+      "redact_url"
+    ],
+    [
+      "packtoworkeu.core.integrity",
+      "check_integrity"
+    ],
+    [
+      "packtoworkeu.core.jd_text",
+      "normalize_jd_text"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "POSTING_CONTEXT_PATTERN"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "administrative_action"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "evergreen_title"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "explicit_detail_url"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "finalize_job_csvs"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "merge_job_rows"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "merge_sources"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "metadata_title"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "nonposting_record"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "portal_queue_key"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "posting_identity"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "read_job_csv"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "source_bound_external_posting"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "split_career_posting"
+    ],
+    [
+      "packtoworkeu.core.job_identity",
+      "write_job_csv"
+    ],
+    [
+      "packtoworkeu.core.job_metadata",
+      "header_metadata_locations"
+    ],
+    [
+      "packtoworkeu.core.job_metadata",
+      "load_job_json"
+    ],
+    [
+      "packtoworkeu.core.job_metadata",
+      "structured_job_locations"
+    ],
+    [
+      "packtoworkeu.core.location_country",
+      "COUNTRY_NAMES"
+    ],
+    [
+      "packtoworkeu.core.location_country",
+      "ISO2_TO_COUNTRY"
+    ],
+    [
+      "packtoworkeu.core.location_country",
+      "country_from_location"
+    ],
+    [
+      "packtoworkeu.core.location_evidence",
+      "apply_row_geography"
+    ],
+    [
+      "packtoworkeu.core.location_evidence",
+      "row_geography"
+    ],
+    [
+      "packtoworkeu.core.saved_details",
+      "SavedDetailReader"
+    ],
+    [
+      "packtoworkeu.core.saved_details",
+      "_validated_capture"
+    ],
+    [
+      "packtoworkeu.core.saved_details",
+      "capture_proof"
+    ],
+    [
+      "packtoworkeu.core.saved_details",
+      "observed_revision"
+    ],
+    [
+      "packtoworkeu.core.saved_details",
+      "remember_capture"
+    ],
+    [
+      "packtoworkeu.core.session_details",
+      "parse_detail"
+    ],
+    [
+      "packtoworkeu.core.split_careers",
+      "observed_split_cards"
+    ],
+    [
+      "packtoworkeu.core.workload_evidence",
+      "internship_role_evidence"
+    ],
+    [
+      "packtoworkeu.db",
+      "database"
+    ],
+    [
+      "packtoworkeu.insights.terms",
+      "classify_category"
+    ],
+    [
+      "packtoworkeu.insights.terms",
+      "classify_domain"
+    ],
+    [
+      "packtoworkeu.insights.terms",
+      "extract_terms"
+    ],
+    [
+      "packtoworkeu.paths",
+      "DATA_DIR"
+    ],
+    [
+      "packtoworkeu.paths",
+      "USER_DATA_DIR"
+    ],
+    [
+      "packtoworkeu.scanning.access_readiness",
+      "observe_verification"
+    ],
+    [
+      "packtoworkeu.scanning.access_readiness",
+      "verification_snapshot"
+    ],
+    [
+      "packtoworkeu.scanning.ats",
+      "ats_scanner"
+    ],
+    [
+      "packtoworkeu.scanning.ats.ats_scanner",
+      "title_place_conflict"
+    ],
+    [
+      "packtoworkeu.scanning.ats.bol_descriptions",
+      "posting_description"
+    ],
+    [
+      "packtoworkeu.scanning.ats.bol_descriptions",
+      "sitemap_jobs"
+    ],
+    [
+      "packtoworkeu.scanning.ats.verified_routes",
+      "verified_target"
+    ],
+    [
+      "packtoworkeu.scanning.career",
+      "career_scanner"
+    ],
+    [
+      "packtoworkeu.scanning.career.bulgari",
+      "jobs"
+    ],
+    [
+      "packtoworkeu.scanning.career.bulgari",
+      "matches"
+    ],
+    [
+      "packtoworkeu.scanning.career.career_scanner",
+      "CareerPortalScanner"
+    ],
+    [
+      "packtoworkeu.scanning.career.career_scanner",
+      "normalize_jd_text"
+    ],
+    [
+      "packtoworkeu.scanning.career.evidence",
+      "CATEGORY_LABELS"
+    ],
+    [
+      "packtoworkeu.scanning.career.evidence",
+      "card_metadata_title"
+    ],
+    [
+      "packtoworkeu.scanning.career.evidence",
+      "category_label"
+    ],
+    [
+      "packtoworkeu.scanning.career.evidence",
+      "generated_family_card"
+    ],
+    [
+      "packtoworkeu.scanning.career.evidence",
+      "provider_slug"
+    ],
+    [
+      "packtoworkeu.scanning.career.generali",
+      "jobs"
+    ],
+    [
+      "packtoworkeu.scanning.career.generali",
+      "matches"
+    ],
+    [
+      "packtoworkeu.scanning.career.http_schedule",
+      "HttpSchedule"
+    ],
+    [
+      "packtoworkeu.scanning.career.ikea_published",
+      "listing"
+    ],
+    [
+      "packtoworkeu.scanning.career.ikea_published",
+      "matches"
+    ],
+    [
+      "packtoworkeu.scanning.career.italian_paged",
+      "angelini_empty"
+    ],
+    [
+      "packtoworkeu.scanning.career.italian_paged",
+      "listing"
+    ],
+    [
+      "packtoworkeu.scanning.career.italian_paged",
+      "matches"
+    ],
+    [
+      "packtoworkeu.scanning.career.italian_paged",
+      "unicredit_detail"
+    ],
+    [
+      "packtoworkeu.scanning.career.italian_paged",
+      "unicredit_id"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "SUCCESSFACTORS_DETAIL_HOSTS"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "TABLE_HOSTS"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "detail_host"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "lidl_jobs"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "lux_listing"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "proven_detail"
+    ],
+    [
+      "packtoworkeu.scanning.career.large_boards",
+      "result_range"
+    ],
+    [
+      "packtoworkeu.scanning.career.native_boards",
+      "AMS"
+    ],
+    [
+      "packtoworkeu.scanning.career.native_boards",
+      "AmsSearch"
+    ],
+    [
+      "packtoworkeu.scanning.career.native_boards",
+      "emply_ad"
+    ],
+    [
+      "packtoworkeu.scanning.career.native_boards",
+      "emply_description"
+    ],
+    [
+      "packtoworkeu.scanning.career.native_boards",
+      "emply_grid"
+    ],
+    [
+      "packtoworkeu.scanning.career.oracle_public",
+      "VANITY_HOSTS"
+    ],
+    [
+      "packtoworkeu.scanning.career.oracle_public",
+      "published_api"
+    ],
+    [
+      "packtoworkeu.scanning.career.posting_fields",
+      "confirmed_place"
+    ],
+    [
+      "packtoworkeu.scanning.career.posting_fields",
+      "listing_locations"
+    ],
+    [
+      "packtoworkeu.scanning.career.primary_capture",
+      "primary_capture"
+    ],
+    [
+      "packtoworkeu.scanning.career.published_detail",
+      "capture"
+    ],
+    [
+      "packtoworkeu.scanning.career.successfactors_tiles",
+      "HOSTS"
+    ],
+    [
+      "packtoworkeu.scanning.career.successfactors_tiles",
+      "listing"
+    ],
+    [
+      "packtoworkeu.scanning.career.successfactors_tiles",
+      "matches"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "BROWSER_ARGS"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "LOW_RESOURCE_BROWSER_ARGS"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "ScanCancelled"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "check_cancelled"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "check_control"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "completion_status"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "completion_warning_marker"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "final_seed_reference_counts"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "host_workers_limits"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "is_dns_failure"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "is_transient_transport_failure"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "recommended_workers"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "reconcile_scan_artifacts"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "sleep_interruptible"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "tls_context"
+    ],
+    [
+      "packtoworkeu.scanning.common",
+      "workday_spaced_location"
+    ],
+    [
+      "packtoworkeu.scanning.detail_backlog",
+      "cursor_io"
+    ],
+    [
+      "packtoworkeu.scanning.detail_backlog",
+      "load_pending"
+    ],
+    [
+      "packtoworkeu.scanning.detail_state",
+      "DetailRequestState"
+    ],
+    [
+      "packtoworkeu.scanning.detail_state",
+      "reported_detail_kind"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "JDSupportDetector"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "VERDICT_NO"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "VERDICT_UNKNOWN"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "VERDICT_YES"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "detect_blue_card"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "detect_blue_card_result"
+    ],
+    [
+      "packtoworkeu.scanning.jd_support",
+      "normalize_jd_text"
+    ],
+    [
+      "packtoworkeu.scanning.listing_completion",
+      "TERMINAL_CONTROLS_JS"
+    ],
+    [
+      "packtoworkeu.scanning.listing_completion",
+      "reconcile_disappeared_pager"
+    ],
+    [
+      "packtoworkeu.scanning.listing_completion",
+      "record_census_page"
+    ],
+    [
+      "packtoworkeu.scanning.progress_events",
+      "TaskReporter"
+    ],
+    [
+      "packtoworkeu.scanning.progress_events",
+      "emit"
+    ],
+    [
+      "packtoworkeu.scanning.progress_events",
+      "final_diagnostics"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "BlockedResponseError"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "ListingDiagnostic"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "challenge_reason"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "http_error_reason"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "is_confirmed_wall"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "is_plain_http_refusal"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "listing_block_message"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "listing_continuation"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "response_metadata"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "stated_job_total"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "timeout_listing_error"
+    ],
+    [
+      "packtoworkeu.scanning.response_evidence",
+      "visible_text"
+    ],
+    [
+      "packtoworkeu.scanning.tls_intermediates",
+      "INTERMEDIATES"
+    ],
+    [
+      "packtoworkeu.services.browser_fetcher",
+      "_playwright_import_error"
+    ],
+    [
+      "packtoworkeu.services.browser_policy",
+      "launch_chromium"
+    ],
+    [
+      "packtoworkeu.services.browser_policy",
+      "managed_playwright"
+    ],
+    [
+      "packtoworkeu.services.data_ownership",
+      "register_scan_outputs"
+    ]
+  ]
+}

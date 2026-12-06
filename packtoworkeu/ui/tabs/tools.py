@@ -69,9 +69,8 @@ PAUSE_BTN_TOOLTIP = (
 INMEMORY_RESUME_TOOLTIP = (
     "Continue the paused scan where it stopped — same run, no loss.")
 STOP_BTN_TOOLTIP = (
-    "Stop the scan now and keep everything found so far. The stopped run "
-    "is checkpointed — Resume (the other button) starts a new scan for "
-    "the companies that were not finished, even after an app restart.")
+    "Force-stop the scan worker now. Already committed jobs are kept; "
+    "unfinished work can be resumed after stopping or restarting the app.")
 
 
 def _scan_status_text(status):
@@ -717,9 +716,6 @@ class ToolsTab(QWidget):
         self.refresh_jd_help = QLabel(_(REFRESH_HELP))
         self.refresh_jd_help.setWordWrap(True)
         advanced_layout.addWidget(self.refresh_jd_help)
-        # Moving the existing checkbox preserves its policy, state and signal.
-        self.turbo_cb.parentWidget().layout().removeWidget(self.turbo_cb)
-        advanced_layout.addWidget(self.turbo_cb)
         advanced_layout.addWidget(self._build_quality_group())
         advanced_layout.addWidget(self._build_freshness_group())
         self.advanced_panel.hide()
@@ -1007,12 +1003,14 @@ class ToolsTab(QWidget):
             self._work_control = state
             self._render_work_progress()
         if state == "paused":
+            self.status_message.emit(_("Paused"))
             self.pause_btn.setEnabled(True)
             self.pause_btn.setText(_("Resume"))
             self.pause_btn.setToolTip(_(INMEMORY_RESUME_TOOLTIP))
             self.scan_status.setText(_("Paused"))
             self.stop_btn.setEnabled(True)
         elif state == "running":
+            self.status_message.emit(_("Scan running"))
             self.pause_btn.setEnabled(True)
             self.pause_btn.setText(_("Pause"))
             self.pause_btn.setToolTip(_(PAUSE_BTN_TOOLTIP))
@@ -1049,8 +1047,7 @@ class ToolsTab(QWidget):
             return
         answer = QMessageBox.question(
             self, _("Stop"),
-            _("Stop the running scan? Everything found so far is kept and "
-              "can be resumed later."),
+            _("Force-stop the running scan now? Already committed jobs are kept. Unfinished work can be resumed."),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return

@@ -4,6 +4,8 @@ import hashlib
 import json
 import threading
 
+from .common import completion_warning_marker
+
 PREFIX = 'SCAN_EVENT:'
 
 
@@ -22,11 +24,40 @@ def task_key(phase, target):
 
 
 def final_diagnostics(diagnostics, coverage, extra=(), limit=4000):
-    """Keep the authoritative final census even when technical notes are long."""
+    """Keep the final census and completion-critical evidence when notes overflow.
+
+    The old suffix-only truncation preserved JD coverage but could cut the only
+    ``listing incomplete:`` marker from the front of a long record. The
+    reconciler then reclassified a genuinely partial target as ``ok``. When
+    truncation is needed, reserve a compact copy of each status-critical marker
+    immediately before the final census.
+    """
     parts = [str(line) for line in diagnostics if not str(line).startswith('JD coverage: ')]
     parts.extend(map(str, extra))
-    parts.append('JD coverage: ' + '; '.join(f'{key}={value}' for key, value in coverage.items()))
-    return ' | '.join(parts)[-limit:]
+    census = 'JD coverage: ' + '; '.join(f'{key}={value}' for key, value in coverage.items())
+    text = ' | '.join(parts + [census])
+    if len(text) <= limit:
+        return text
+
+    markers = []
+    for line in parts:
+        for piece in str(line).split(' | '):
+            marker = completion_warning_marker(piece)
+            if marker and marker not in markers:
+                markers.append(marker)
+    warning_parts = [f'completion warning: {marker}' for marker in markers[:4]]
+    suffix = ' | '.join(warning_parts + [census])
+    if len(suffix) > limit:
+        # Keep at least one recognized marker and the authoritative census.
+        first = warning_parts[0] if warning_parts else ''
+        suffix = (first + ' | ' if first else '') + census
+    available = max(0, limit - len(suffix) - 3)
+    body = ' | '.join(parts)
+    if available and len(body) > available:
+        body = body[-available:]
+    elif not available:
+        body = ''
+    return (body + ' | ' if body else '') + suffix
 
 
 class TaskReporter:

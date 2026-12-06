@@ -14,7 +14,10 @@ def test_action_not_vendor_drives_admission():
         assert _is_block_message(listing_block_message(challenge_reason(html))) is action
         reason = challenge_reason(html,subject='detail')
         assert _detail_summary_is_wall('blocked access: 2 unresolved response(s); '+reason) is action
-    assert not _is_block_message('blocked by bot protection: Cloudflare challenge page served instead of the job list')
+    # Confirmed Cloudflare challenge walls without literal outer-HTML checkbox text
+    # (e.g. Turnstile rendered inside a cross-origin iframe) must still queue.
+    assert _is_block_message('blocked by bot protection: Cloudflare challenge page served instead of the job list')
+    assert not _is_block_message('listing access blocked: HTTP 403 access blocked (no verification challenge observed)')
 
 
 def test_transport_outcomes_are_not_counted_twice():

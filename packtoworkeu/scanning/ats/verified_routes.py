@@ -1,4 +1,7 @@
 """Narrow compatibility for obsolete shipped adapter triples. Never match by name alone."""
+import re
+from urllib.parse import urlsplit
+
 ROUTES = {
  ('https://job-boards.eu.greenhouse.io/brainrocketltd','bamboohr','brainrocket'):('greenhouse','brainrocketltd'),
  ('https://jobs.virtuagym.com/jobs','recruitee','virtuagym'):('teamtailor','virtuagym'),
@@ -11,8 +14,13 @@ ROUTES = {
 def verified_target(target):
     # The configured Personio tenant is ITONICS, not the separately named
     # IT-Tronics GmbH. Never turn a repaired slug into cross-employer data.
-    if (target.get('name','').casefold().startswith('it-tronics') and
-            target.get('url')=='https://itonics-gmbh.jobs.personio.de/?language=en'):
+    employer = re.sub(r'[^a-z0-9]', '', target.get('name','').casefold())
+    configured = urlsplit(target.get('url') or '')
+    if (employer.startswith('ittronics') and
+            configured.hostname=='itonics-gmbh.jobs.personio.de'):
         raise ValueError('Seed identity conflict: IT-Tronics is named but the configured board belongs to ITONICS. Correct the employer name or supply its own careers URL in Data Management; no postings imported.')
+    if (employer.startswith('aerq') and configured.hostname=='ag.wd3.myworkdayjobs.com'
+            and 'airbus' in configured.path.casefold().split('/')):
+        raise ValueError('Seed identity conflict: AERQ is named but the configured board belongs to Airbus. No Airbus postings imported for AERQ; supply its own official careers URL in Data Management.')
     fix=ROUTES.get((target.get('url'),target.get('ats_type'),target.get('board_slug')))
     return dict(target,ats_type=fix[0],board_slug=fix[1]) if fix else target

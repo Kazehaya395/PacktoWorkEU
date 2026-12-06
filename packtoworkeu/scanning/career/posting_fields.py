@@ -44,7 +44,7 @@ class _Cards(HTMLParser):
 
 
 def listing_locations(html, base):
-    if 'card-with-logo-wrapper' not in html and 'js-job' not in html: return {}
+    if 'card-with-logo-wrapper' not in html and 'js-job' not in html and 'joblisting_jobcard_' not in html: return {}
     parser=_Cards(base); parser.feed(html); parser.close(); return parser.result
 
 

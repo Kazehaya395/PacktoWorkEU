@@ -1,0 +1,14 @@
+README.md
+PacktoWorkEU_codebase_guide.md
+packtoworkeu/core/location_evidence.py
+packtoworkeu/core/persistence.py
+packtoworkeu/scanning/career/career_scanner.py
+packtoworkeu/ui/tabs/tools.py
+packtoworkeu/tests/test_career_scanner_review_regressions_2026_11_30.py
+packtoworkeu/tests/test_posting_geography_212852.py
+packtoworkeu/tests/test_regressions_2026_02.py
+packtoworkeu/tests/test_tools_layout_2026_11_06.py
+packtoworkeu/tests/test_insights_skill_context_ui.py
+PacktoWorkEU_app_context.md
+UPDATE_VERIFICATION.md
+MANIFEST.txt

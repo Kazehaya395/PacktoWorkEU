@@ -8,6 +8,7 @@ Qt signals for real-time progress and final ingestion summaries.
 from __future__ import annotations
 
 import logging
+import multiprocessing
 import os
 import threading
 import time
@@ -28,6 +29,20 @@ except ImportError:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _poll_connection(connection, timeout: float = 0.0) -> bool | None:
+    """Poll a child pipe, distinguishing Windows pipe closure from no data.
+
+    On Windows, ``multiprocessing.Connection.poll()`` may raise
+    ``BrokenPipeError`` (WinError 109/232) after the writer exits instead of
+    returning ``False``. ``None`` represents that closed-pipe condition; a
+    caller can then stop polling and reap/terminate the owned worker.
+    """
+    try:
+        return bool(connection.poll(timeout))
+    except (EOFError, OSError):
+        return None
 
 
 class ScanCoordinator(QObject):
@@ -53,23 +68,19 @@ class ScanCoordinator(QObject):
 
     @staticmethod
     def stop_grace_sec() -> float:
-        """Graceful-stop budget (2026-11-17, Task 34).
-
-        After Stop is pressed the scanners get this long to unwind
-        in-flight work cooperatively; past it the UI may offer a force
-        close. Env-overridable for slow machines, clamped to [10, 300].
-        """
-        try:
-            return min(300.0, max(10.0, float(
-                os.environ.get("PACKTOWORKEU_STOP_GRACE_SEC") or 75)))
-        except (TypeError, ValueError):
-            return 75.0
+        """Stop is immediately forceable; no grace countdown."""
+        return 0.0
 
     def __init__(self, db_path: str | None = None):
         super().__init__()
         self.db_path = db_path
-        self._cancel = threading.Event()
-        self._pause = threading.Event()
+        self._context = multiprocessing.get_context('spawn')
+        self._cancel = self._context.Event()
+        self._pause = self._context.Event()
+        self._process = None
+        self._isolated_group = False
+        self._force_requested = False
+        self._terminate_lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._state: str = "idle"
         self._stop_requested_at: Optional[float] = None
@@ -111,10 +122,12 @@ class ScanCoordinator(QObject):
         self._cancel.clear()
         self._pause.clear()
         self._stop_requested_at = None
+        self._force_requested = False
+        self._isolated_group = False
         self._emit_state("running")
 
         def worker():
-            from packtoworkeu.scanning import pipeline
+            from packtoworkeu.application.scan_process import run_scan_process, interrupted_summary
 
             from packtoworkeu.application.scan_progress import ScanProgressState, parse_event
             work_state = ScanProgressState()
@@ -182,12 +195,9 @@ class ScanCoordinator(QObject):
 
             try:
                 scope = scan_scope if isinstance(scan_scope, dict) else None
-                summary = pipeline.run_scan(
+                options = dict(
                     method=method,
                     db_path=self.db_path,
-                    cancel_event=self._cancel,
-                    pause_event=self._pause,
-                    progress=on_progress,
                     resume_from=resume_from,
                     **(dict(retry_from=scope["retry_from"]) if scope and scope.get("retry_from") else {}),
                     only_ats=scope.get("ats") if scope else None,
@@ -197,6 +207,45 @@ class ScanCoordinator(QObject):
                     if scope else True,
                     **(dict(refresh_descriptions=True) if refresh_descriptions else {}),
                 )
+                receiver, sender = self._context.Pipe(duplex=False)
+                process = self._context.Process(target=run_scan_process,
+                    args=(sender,self._cancel,self._pause,options),name='PacktoWorkEU Scan')
+                self._process = process
+                run_id = ''
+                summary = None
+                if not self._force_requested:
+                    process.start()
+                    sender.close()
+                    while True:
+                        if self._force_requested:
+                            self._terminate_process()
+                        has_message = _poll_connection(receiver, 0.05)
+                        if has_message is None:
+                            break
+                        if has_message:
+                            try:kind,value=receiver.recv()
+                            except (EOFError,OSError):break
+                            if kind=='ready':self._isolated_group=bool(value)
+                            elif kind=='run_id':run_id=str(value)
+                            elif kind=='progress':on_progress(value)
+                            elif kind=='summary':
+                                summary=value
+                                break
+                        if not process.is_alive() and _poll_connection(receiver) is not True:break
+                    if self._force_requested or summary is None:
+                        self._terminate_process()
+                    process.join(timeout=0.3)
+                    if process.is_alive():
+                        self._terminate_process()
+                        process.join(timeout=0.3)
+                else:
+                    sender.close()
+                receiver.close()
+                if summary is None:
+                    summary=interrupted_summary(self.db_path,run_id,method,
+                        cancelled=self._force_requested,exitcode=process.exitcode)
+                self._process = None
+
             except Exception as exc:
                 logger.exception("Scan worker thread crashed")
                 summary = {
@@ -206,6 +255,9 @@ class ScanCoordinator(QObject):
                     "errors": [f"{type(exc).__name__}: {exc}"],
                 }
             finally:
+                if self._process is not None:
+                    self._terminate_process()
+                    self._process = None
                 stop_flusher.set()
                 flusher.join(timeout=0.3)
                 flush_progress()
@@ -218,13 +270,22 @@ class ScanCoordinator(QObject):
         return True
 
     def stop(self):
-        """Cooperative stop: scanners check this between control gates."""
+        """Terminate the owned scan tree now, without blocking the GUI."""
+        self._force_requested = True
         self._pause.clear()
         self._cancel.set()
+        threading.Thread(target=self._terminate_process,name='ScanStop',daemon=True).start()
         if self._stop_requested_at is None:
             self._stop_requested_at = time.monotonic()
         if self.is_running():
             self._emit_state("stopping")
+
+    def _terminate_process(self):
+        from packtoworkeu.application.scan_process import terminate_tree
+        with self._terminate_lock:
+            process = self._process
+            if process is not None:
+                terminate_tree(process,self._isolated_group)
 
     def is_stopping(self) -> bool:
         """True between the first Stop request and the worker's exit."""

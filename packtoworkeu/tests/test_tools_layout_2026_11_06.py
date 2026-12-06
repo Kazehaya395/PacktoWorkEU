@@ -48,11 +48,12 @@ def test_geometry_is_readable_at_short_and_narrow_sizes(styled_tools, width, hei
         assert button.width()>=button.minimumSizeHint().width()
     for left,right in zip(controls,controls[1:]):
         assert left.geometry().right()<right.geometry().left()
-    # Approved simple workflow: performance/maintenance live in collapsed
-    # Advanced, not in the scanner box's local coordinate system.
+    # High-performance is a front-of-house scan control; only maintenance
+    # tools stay behind the collapsed Advanced section.
     assert not widget.advanced_toggle.isChecked()
     assert widget.advanced_panel.isHidden()
-    assert widget.turbo_cb.parentWidget() is widget.advanced_panel
+    assert widget.turbo_cb.parentWidget() is widget._scanner_box
+    assert widget.turbo_cb.isVisible()
     assert widget.scan_bar.height()>=22 and widget.jd_bar.height()>=22
     assert widget.scan_bar.width()==widget.jd_bar.width()
     assert widget.active_scan_work.height()>=72
@@ -63,14 +64,18 @@ def test_geometry_is_readable_at_short_and_narrow_sizes(styled_tools, width, hei
     assert widget.scan_output_heading.text()==i18n._('Live scan output')
     assert widget.turbo_cb.text()==i18n._('High-Performance Mode')
     # Advanced stays opt-in, but expanded controls must still be reachable.
-    collapsed_max=widget.tools_scroll.verticalScrollBar().maximum()
     performance_state=widget.turbo_cb.isChecked()
+    turbo_top=widget.turbo_cb.mapTo(widget.tools_content,QPoint(0,0)).y()
+    scan_bottom=widget.scan_btn.mapTo(widget.tools_content,QPoint(0,widget.scan_btn.height())).y()
+    scan_bar_top=widget.scan_bar.mapTo(widget.tools_content,QPoint(0,0)).y()
+    assert scan_bottom<turbo_top<scan_bar_top
+    collapsed_max=widget.tools_scroll.verticalScrollBar().maximum()
     widget.advanced_toggle.click()
     wait_until(lambda:widget.advanced_panel.isVisible()
                and widget.tools_scroll.verticalScrollBar().maximum()>collapsed_max)
-    turbo_top=widget.turbo_cb.mapTo(widget.tools_content,QPoint(0,0)).y()
-    scan_bottom=widget.scan_btn.mapTo(widget.tools_content,QPoint(0,widget.scan_btn.height())).y()
-    assert turbo_top>scan_bottom
+    assert widget.turbo_cb.parentWidget() is widget._scanner_box
+    assert widget.turbo_cb.isVisible()
+    assert widget.turbo_cb.mapTo(widget.tools_content,QPoint(0,0)).y()==turbo_top
     assert widget.tools_scroll.horizontalScrollBar().maximum()==0
     # Offscreen sections remain reachable; no clipped bottom-of-tab controls.
     widget.tools_scroll.ensureWidgetVisible(widget.fresh_btn)

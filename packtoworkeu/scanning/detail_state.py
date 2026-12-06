@@ -320,8 +320,8 @@ class DetailRequestState:
             data['counts'][kind] += amount
 
     #: names shown by transport_summary(), in order
-    TRANSPORT_KEYS = ('retries', 'throttled_429', 'server_5xx',
-                      'network_errors', 'detail_errors', 'no_id',
+    TRANSPORT_KEYS = ('retries', 'throttled_429', 'retry_after_deferred',
+                      'server_5xx', 'network_errors', 'detail_errors', 'no_id',
                       'empty_listing_item', 'dropped_no_id',
                       'skipped_external_url', 'no_container',
                       'budget_skipped')

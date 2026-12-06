@@ -11,13 +11,13 @@ def detect_ats_from_links(links: list[str]) -> Tuple[str, str]:
         Returns ("", "") if no known ATS is detected.
     """
     for url in links:
-        # Greenhouse
-        m = re.search(r"(?:boards|job-boards)\.greenhouse\.io/([^/?#]+)", url)
+        # Greenhouse (US & EU)
+        m = re.search(r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/([^/?#]+)", url)
         if m:
             return "greenhouse", m.group(1)
 
-        # Lever
-        m = re.search(r"(?:jobs|careers|api)\.lever\.co/(?:v0/postings/)?([^/?#]+)", url)
+        # Lever (US & EU)
+        m = re.search(r"(?:jobs|careers|api)(?:\.eu)?\.lever\.co/(?:v0/postings/)?([^/?#]+)", url)
         if m:
             return "lever", m.group(1)
 
@@ -106,7 +106,10 @@ def detect_ats_from_links(links: list[str]) -> Tuple[str, str]:
         if m:
             return "taleo", m.group(1)
 
-        # Oracle HCM Cloud
+        # Oracle HCM Cloud (CandidateExperience & legacy oraclecloudhcm.com)
+        m = re.search(r"([a-zA-Z0-9_-]+)\.fa\.[a-zA-Z0-9_-]+\.oraclecloud\.com/hcmUI/CandidateExperience/", url, re.I)
+        if m:
+            return "oracle", m.group(1)
         m = re.search(r"([a-zA-Z0-9_-]+)\.oraclecloudhcm\.com", url)
         if m:
             return "oraclehcm", m.group(1)

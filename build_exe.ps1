@@ -287,6 +287,11 @@ foreach ($dir in @($WorkDir, $FrozenDir, $InstallerSrcDir, $CompilerOutDir)) {
 }
 New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
 
+Invoke-BuildPython (Join-Path $Root 'build_hooks/runtime_contract.py')
+# -I excludes the checkout from sys.path; this runner adds only $Root before
+# importing the local package, without relying on ambient PYTHONPATH/user-site.
+Invoke-BuildPython (Join-Path $Root 'build_hooks\run_project_module.py') packtoworkeu.main --self-check-runtime
+
 Invoke-BuildPython -m PyInstaller `
     --clean `
     --noconfirm `
