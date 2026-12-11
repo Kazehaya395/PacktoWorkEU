@@ -127,7 +127,7 @@ def challenge_reason(html='',*,title='',body='',frame_urls=(),status=0,subject='
         (localized_title and (localized_prompt or active_id or challenge_frame or captcha
             or ('cloudflare' in low and status in (401,403,429,503))))
         or (localized_prompt and status in (401,403,429,503))))
-    wall=localized_wall or automatic_pending or json_wall or interstitial or active_id or client_shell or (active_prompt and (captcha or challenge_frame or re.search(r'(?i)press\s+(?:&|and)\s+hold|using automation tools',text))) or (challenge_frame and len(text)<160 and not real_posting)
+    wall=localized_wall or automatic_pending or json_wall or interstitial or active_id or client_shell or (active_prompt and (captcha or challenge_frame or re.search(r'(?i)press\s+(?:&|and)\s+hold|using automation tools|we need to verify (?:that )?you are (?:a )?human|disable your vpn',text))) or (challenge_frame and len(text)<160 and not real_posting)
     try:status=int(status or 0)
     except (TypeError,ValueError):status=0
     if not wall:

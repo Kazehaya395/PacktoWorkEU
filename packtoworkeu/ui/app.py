@@ -362,38 +362,9 @@ class PacktoWorkEUApp(QMainWindow):
             return
         coordinator = self.tools_tab.coordinator
         if coordinator.is_running():
-            # Task 34 (2026-11-17): close used to be impossible until the
-            # scan thread died, and a slow unwind trapped the user for
-            # 10-15 min. Now: first close requests the stop; while the
-            # graceful budget runs out, further closes just report the
-            # countdown; once the budget is spent, close offers a force
-            # close. Work already saved is never at risk (the live
-            # ingester commits as it goes); only the in-flight company's
-            # unwritten tail is left for Resume.
-            if not coordinator.is_stopping():
-                coordinator.stop()
-                self._set_status(_(
-                    "Stopping scan. In-flight work gets up to {0}s to "
-                    "finish; close again after that to force close.").format(
-                        int(coordinator.stop_grace_sec())))
-                event.ignore()
-                return
-            if not coordinator.stop_grace_exceeded():
-                remaining = max(0, int(coordinator.stop_grace_sec()
-                                       - coordinator.stopping_elapsed()))
-                self._set_status(_(
-                    "Still stopping ({0}s elapsed). Force close unlocks "
-                    "in about {1}s; saved jobs are kept.").format(
-                        int(coordinator.stopping_elapsed()), remaining))
-                event.ignore()
-                return
             answer = QMessageBox.question(
                 self, _("Force close?"),
-                _("The scan is still stopping after {0}s.\n\n"
-                  "Force close now? Jobs already saved are kept; the "
-                  "in-flight company's unwritten tail will be picked up "
-                  "by Resume on the next run.").format(
-                      int(coordinator.stopping_elapsed())),
+                _("Stop the scan and close now? Already committed jobs are kept. Unfinished work can be resumed."),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 event.ignore()
@@ -422,7 +393,7 @@ class PacktoWorkEUApp(QMainWindow):
         super().closeEvent(event)
 
     def _force_close(self):
-        """Hard exit once the stop grace is spent (Task 34, 2026-11-17).
+        """Close immediately after requesting owned scan-process termination.
 
         A plain interpreter exit would join the scanners' thread pools
         in atexit hooks -- exactly the unbounded wait being escaped --

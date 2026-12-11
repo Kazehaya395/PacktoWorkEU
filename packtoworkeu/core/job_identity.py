@@ -157,6 +157,14 @@ _NONPOSTING_TITLE = re.compile(
     r"tag manager(?: \d+)? \(new\)|and more|job type|list all|(?:0|no) (?:jobs?|vacancies|positions)(?: available| found)?|"
     r"vai alle offerte salvate|oferty pracy(?: adecco)?|"
     r"(?:view|show|see|browse|search|find|save) (?:all |our |saved )?(?:jobs|vacancies|offers)|"
+    r"(?:to |go to |see |view )?(?:frequently asked questions|faqs?|veelgestelde vragen|"
+    r"h[äa]ufig gestellte fragen|questions fr[ée]quentes|domande frequenti|preguntas frecuentes)[.! ]*|"
+    r"(?:english|dutch|nederlands|german|deutsch|french|fran[çc]ais|italian|italiano|"
+    r"spanish|espa[ñn]ol|polish|polski|portuguese|portugu[êe]s|swedish|svenska|"
+    r"danish|dansk|finnish|suomi|norwegian|norsk)(?:\s*\([A-Z]{2}(?:-[A-Z]{2})?\))?|"
+    r"(?:(?:all|our|view|see|browse)\s+)?(?:jobs|vacancies|vacatures|openings|positions|roles|careers|"
+    r"stellenangebote|offres(?:\s+d'emploi)?|offerte(?:\s+di\s+lavoro)?|ofertas(?:\s+de\s+empleo)?)"
+    r"\s+(?:in|at|for|en|bei|op)\s+[A-ZÀ-ÖØ-Þ][\w\s&.-]{1,40}|"
     r"industria (?:metalmeccanica|manifatturiera)|servizi\s*/\s*terziario|"
     r"[€£$]\s*[\d.,]+(?:\s*[-–]\s*[€£$]?\s*[\d.,]+)?(?:\s*(?:per |/)?(?:hour|month|year|hr|h|pa))?)$", re.I)
 
@@ -256,7 +264,7 @@ def explicit_detail_url(url: str) -> bool:
         segments = [part for part in parts.path.split('/') if part]
         has_context = any(_POSTING_SEGMENT.fullmatch(part) for part in segments[:-1])
         query_context = any(_POSTING_SEGMENT.fullmatch(part) for part in segments)
-        identifiers = {'jobid','job_id','gh_jid','reqid','requisitionid','career_job_req_id','postingid','vacancyid'}
+        identifiers = {'jobid','job_id','gh_jid','reqid','requisitionid','career_job_req_id','postingid','vacancyid','postid'}
         if any(value.strip() and (key.lower() in identifiers or
                (key.lower() in {'id','jid'} and query_context)) for key,value in parse_qsl(parts.query)):
             return True
@@ -352,6 +360,18 @@ def nonposting_url(url):
         # run 20261109T211510: welfare / fraud-guidance / opportunities
         # landing pages shipped as jobs under /en-IT/careers/).
         if re.search(r'(?i)/(?:careers?)/[^/]*(?:welfare|job-offers-fraud|fraud-alert|job-opportunities)(?:\.html?)?/?$',p.path):return True
+        # Multilingual search/index/FAQ/info leaves directly under posting directories
+        # (e.g. /vacatures/zoeken, /jobs/suchen, /vacancies/frequently-asked-questions).
+        if re.search(
+            r'(?i)/(?:jobs?|vacanc(?:y|ies)|vacatures?|emplois?|offres?|offerte|ofertas?|stellenangebote)/'
+            r'(?:search|zoeken|suchen|rechercher|cerca|buscar|find|all|overview|index|list|results|'
+            r'faqs?|frequently[-_]asked[-_]questions|veelgestelde[-_]vragen|'
+            r'h(?:ae|ä)ufig[-_]gestellte[-_]fragen|questions[-_]fr(?:e|é)quentes|'
+            r'domande[-_]frequenti|preguntas[-_]frecuentes|'
+            r'relocation|about(?:-[a-z0-9-]+)?|over-[a-z0-9-]+|ueber-[a-z0-9-]+)(?:\.html?)?/?$',
+            p.path,
+        ):
+            return True
         if not p.path.strip('/') and not p.query and not p.fragment:return True
         return bool(re.search(r'(?i)^/@|/(?:go/[^/]+/\d+|careers?/[^/]+/profile|careers?/jobs_by_[^/]+|lp/[^/]+/[^/]+?)/?$|(?:^|/)(?:working-on-(?:land|board)|overview-apprentices|professionals|vacancies-job-opportunities)(?:\.html?)?/?$',p.path))
     except ValueError:return True

@@ -154,6 +154,8 @@ rm -rf "$BUILD_DIR" "$WORK_DIR" "$FROZEN_DIR"
 mkdir -p "$APP_DIR" "$DIST_DIR"
 
 echo "Building $APP_NAME from PacktoWorkEU.spec (safe mode — no binary stripping)..."
+"$PYTHON" build_hooks/runtime_contract.py
+"$PYTHON" -m packtoworkeu.main --self-check-runtime
 "$PYTHON" -m PyInstaller \
   --clean \
   --noconfirm \

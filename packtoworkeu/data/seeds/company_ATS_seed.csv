@@ -8,7 +8,7 @@
 "BambooHR","https://job-boards.greenhouse.io/bamboohr17","greenhouse","bamboohr17","direct_employer","Global","global","HR Tech",75,90,80,
 "Bol.com","https://job-boards.greenhouse.io/bolcomen","greenhouse","bolcomen","direct_employer","Global","global","E-Commerce",80,85,60,
 "Bonial","https://bonial.recruitee.com/","recruitee","bonial","direct_employer","Global","global","Retail Media",75,80,45,
-"Brain Rocket","https://job-boards.eu.greenhouse.io/brainrocketltd","bamboohr","brainrocket","direct_employer","Global","global","iGaming/Tech",60,85,40,"verified 2026-09-18: API reachable, 0 open postings"
+"Brain Rocket","https://job-boards.eu.greenhouse.io/brainrocketltd","greenhouse","brainrocketltd","direct_employer","Global","global","iGaming/Tech",60,85,40,"verified 2026-09-18: API reachable, 0 open postings"
 "Brevo","https://jobs.lever.co/brevo","lever","brevo","direct_employer","Global","global","SaaS",80,85,60,
 "Cargo.one","https://jobs.ashbyhq.com/cargo-one","ashby","cargo-one","direct_employer","Global","global","Logistics Tech",85,90,95,
 "Contentful","https://boards.greenhouse.io/contentful","greenhouse","contentful","direct_employer","Global","global","SaaS",85,90,75,
@@ -80,7 +80,7 @@
 "Notion","https://jobs.ashbyhq.com/notion","ashby","notion","direct_employer","Global","global","Productivity",80,95,85,
 "Airbyte","https://airbyte.com/company/careers#open-roles","ashby","airbyte","direct_employer","Global","global","Data",80,95,80,
 "Catawiki","https://job-boards.greenhouse.io/catawiki","greenhouse","catawiki","direct_employer","Global","global","E-Commerce",75,85,60,"moved 2026-10-03 from career seed to ATS seed: this is a real greenhouse API board"
-"swapcards","https://jobs.lever.co/swapcard","lever","swapcards","direct_employer","Germany","seed_url","Technology",70,90,50,"Lever board"
+"swapcards","https://jobs.lever.co/swapcard","lever","swapcard","direct_employer","Germany","seed_url","Technology",70,90,50,"Lever board"
 "Aeyde GmbH","https://aeyde.jobs.personio.de/?language=en","personio","aeyde","direct_employer","Germany","seed_url","Retail Apparel and Fashion",70,85,45,"Berlin"
 "Airbus Deutschland GmbH","https://ag.wd3.myworkdayjobs.com/de-DE/Airbus","workday","Airbus","direct_employer","Germany","seed_url","Aviation and Aerospace Component Manufacturing",70,85,40,"Multiple locations"
 "Aklamio GmbH","https://aklamio.bamboohr.com/careers","bamboohr","aklamio","direct_employer","Germany","seed_url","Marketing Services",70,85,45,"Berlin"
@@ -96,7 +96,7 @@
 "Workday","https://workday.wd5.myworkdayjobs.com/Workday/?source=Careers_Website","workday","workday","direct_employer","Ireland","seed_url","Fintech",70,95,60,
 "DXC Technology","https://dxctechnology.wd1.myworkdayjobs.com/DXCJobs","workday","DXCJobs","direct_employer","Netherlands","seed_url","IT Services",70,90,50,
 "Valtech Belgium (Digital Transformation)","https://job-boards.eu.greenhouse.io/valtech/","greenhouse","valtech","direct_employer","Belgium","seed_url","Hospitals and Health Care",70,85,40,"Multiple locations"
-"AppliKe Group GmbH","https://jobs.ashbyhq.com/applike-group","ashby","applike","direct_employer","Germany","seed_url","Media Production",70,90,50,"Multiple locations"
+"AppliKe Group GmbH","https://jobs.ashbyhq.com/applike-group","ashby","applike-group","direct_employer","Germany","seed_url","Media Production",70,90,50,"Multiple locations"
 "Ittronics (IT Infrastructure)","https://itonics-gmbh.jobs.personio.de/?language=en","personio","itonics","direct_employer","Belgium","job_location","Unknown",0,0,0,"added 2026-09 batch; scores unset"
 "AlloNow GmbH","https://allocnow.jobs.personio.com/","personio","allocnow","direct_employer","Germany","seed_url","Services for Renewable Energy",70,85,45,"Berlin"
 "askui GmbH","https://askui-gmbh.jobs.personio.com/","personio","askui","direct_employer","Germany","seed_url","Software Development",70,95,70,"Multiple locations"
@@ -106,3 +106,4 @@
 "Accenture","https://accenture.wd103.myworkdayjobs.com/AccentureCareers","workday","accenture/AccentureCareers","direct_employer","Global","global","IT services and consulting",0,0,0,"Global portal requested 2026-11-19; scores unset (not assessed). User-supplied listing URL preserved (message HTML entities decoded)."
 "Unilever","https://unilever.wd3.myworkdayjobs.com/Unilever_Experienced_Professionals/0/refreshFacet/318c8bb6f553100021d223d9780d30be","workday","unilever/Unilever_Experienced_Professionals","direct_employer","Global","global","Consumer goods",0,0,0,"Global portal requested 2026-11-19; scores unset (not assessed). User-supplied listing URL preserved (message HTML entities decoded). WARNING: supplied refreshFacet path retained; standard Workday CXS query is unfiltered; facet equivalence not certified."
 "Shell","https://shell.wd3.myworkdayjobs.com/en-GB/ShellCareers?source=APPLICANT_SOURCE_Global_Page","workday","shell/ShellCareers","direct_employer","Global","global","Energy",0,0,0,"Global portal requested 2026-11-19; scores unset (not assessed). User-supplied listing URL preserved (message HTML entities decoded)."
+"Yipitdata","https://job-boards.greenhouse.io/yipitdata","greenhouse","yipitdata","direct_employer","Global","global","Data",,,,

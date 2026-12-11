@@ -66,6 +66,21 @@ def self_check(try_browser: bool) -> int:
     abort instead of shipping a bundle that fails every DOM scan target with
     "Playwright is required for DOM fallback".
     """
+    # Keep integrity imports and their temporary data paths in a child process;
+    # optional browser validation below must retain the selected user browser.
+    import subprocess
+    command = ([sys.executable] if getattr(sys, 'frozen', False)
+               else [sys.executable, '-m', 'packtoworkeu.main'])
+    checked = subprocess.run(command + ['--self-check-runtime'], timeout=120)
+    if checked.returncode:
+        _self_check_write('Runtime module integrity failed; refusing payload validation')
+        return 1
+
+    controlled = subprocess.run(command + ['--self-check-scan-control'], timeout=45)
+    if controlled.returncode:
+        _self_check_write('Owned scan-process control failed; refusing payload validation')
+        return 1
+
     import packtoworkeu.paths  # noqa: F401
 
     _self_check_write(
@@ -120,12 +135,23 @@ def self_check(try_browser: bool) -> int:
 
 def main() -> None:
     """Bootstrap and launch PacktoWorkEU."""
+    if sys.argv[1:2] == ['--run-scan']:
+        # Exercise the same scanner and persistence code from the installed binary.
+        from packtoworkeu.scripts.run_scan import main as run_cli
+        del sys.argv[1]
+        return run_cli()
     if '--purge-user-data' in sys.argv:
         import json
         from packtoworkeu.services.data_ownership import purge_user_data
         result = purge_user_data()
         _self_check_write(json.dumps(result))
         raise SystemExit(1 if result['errors'] else 0)
+    if '--self-check-runtime' in sys.argv:
+        from packtoworkeu.services.runtime_integrity import isolated_check
+        raise SystemExit(isolated_check(_self_check_write))
+    if '--self-check-scan-control' in sys.argv:
+        from packtoworkeu.scripts.packaging_smoke import scan_control_smoke
+        raise SystemExit(scan_control_smoke())
     if '--self-check-gui' in sys.argv:
         from packtoworkeu.scripts.packaging_smoke import gui_smoke
         raise SystemExit(gui_smoke())
@@ -166,4 +192,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

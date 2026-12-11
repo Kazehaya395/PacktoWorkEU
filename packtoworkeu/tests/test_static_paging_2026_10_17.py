@@ -45,6 +45,11 @@ def _serve(monkeypatch, pages):
             raise OSError(f"no fixture for {url}")
         return _FakeResp(pages[url])
     monkeypatch.setattr(cs.urllib.request, "urlopen", fake_urlopen)
+    # Continuation pages use a redirect-restricted opener, not global urlopen.
+    class FakeOpener:
+        def open(self, req, timeout=None):
+            return fake_urlopen(req, timeout=timeout, context=cs.tls_context(req.full_url))
+    monkeypatch.setattr(cs.urllib.request, "build_opener", lambda *_handlers: FakeOpener())
 
 
 def _run(pages, seed_url, monkeypatch):

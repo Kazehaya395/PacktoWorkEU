@@ -57,11 +57,14 @@ class HttpSchedule:
                             cooldown_recorded=True
                         # Retain the ticket, not network capacity. A long server
                         # delay is deferred honestly, never waited out overnight.
-                        if not wait_cooldown or deadline is None or until>=deadline or until-start>30.0:
+                        if not wait_cooldown or (deadline is not None and until>=deadline) or until-start>30.0:
                             if wait_cooldown:
                                 bucket['cooldown_beyond_wait_budget']=bucket.get('cooldown_beyond_wait_budget',0)+1
                             break
-                        self.condition.wait(min(.1,until-now,max(.001,deadline-now)))
+                        _wait = min(.1, until - now)
+                        if deadline is not None:
+                            _wait = min(_wait, max(.001, deadline - now))
+                        self.condition.wait(_wait)
                         continue
                     # Round-robin by target, FIFO within a target. Ineligible
                     # hosts never reserve global capacity or block another host.

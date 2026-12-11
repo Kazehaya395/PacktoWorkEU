@@ -170,7 +170,7 @@ def test_scan_log_quarantine_and_seed_dialogs_localize_without_mutating_codes(lo
 
 
 @pytest.mark.parametrize('cpu,total,free,expected_http,expected_company', [
-    (2, 8, 4, 3, 2), (4, 8, 4, 8, 4), (8, 32, .5, 3, 2)])
+    (2, 8, 4, 6, 2), (2, 4, 1.5, 3, 2), (4, 8, 4, 8, 4), (8, 32, .5, 3, 2)])
 @pytest.mark.parametrize('turbo', [False, True])
 @pytest.mark.parametrize('override', [None, '999', '1', 'invalid', '-3'])
 def test_worker_overrides_never_bypass_low_spec_hardware(

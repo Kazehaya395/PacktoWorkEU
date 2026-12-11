@@ -22,24 +22,14 @@ dependencies = [
     "truststore>=0.9.0",
     "regex>=2024.11.6",
     "playwright>=1.49.0,<2.0.0",
-    "pyside6-essentials>=6.5.0",
-    "pyinstaller>=6.0.0",
+    "PySide6-Essentials>=6.5.0",
+    "pytest>=9.2.0",
 ]
-
-# Dev/test-only dependencies (pytest, pyinstaller) are intentionally NOT listed
-# here so an editable install for the app stays lean. Install them with:
-#   pip install ".[dev]"
-# Removed from this package's runtime deps (verified unused by the shipped app):
-#   beautifulsoup4, lxml, Pillow, pandas — legacy `extra_for_dev_purpose` only.
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
     "pyinstaller>=6.0.0",
 ]
-
-# Test suite lives in packtoworkeu/tests and runs with pytest:
-#   pip install ".[dev]"  then  python -m pytest packtoworkeu/tests
 
 [project.urls]
 Homepage = "https://packtoworkeu.app"

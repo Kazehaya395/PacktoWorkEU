@@ -27,7 +27,8 @@ def save_company(conn, company):
 
     B1 fix: previous version used INSERT OR IGNORE on the UNIQUE name column,
     which silently dropped new companies whose name collided (case/whitespace).
-    Now we use ON CONFLICT to UPDATE the existing row instead.
+    The schema also has a unique expression index on LOWER(TRIM(name)), so a
+    targetless ON CONFLICT clause is required to update either kind of match.
     """
     name = company.get("name", "").strip()
     if not name:
@@ -37,7 +38,7 @@ def save_company(conn, company):
            (name, country, ats_type, careers_url, industry,
             sponsorship_history_score, english_friendly_score, remote_score)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(name) DO UPDATE SET
+           ON CONFLICT DO UPDATE SET
              country=excluded.country,
              ats_type=excluded.ats_type,
              careers_url=COALESCE(NULLIF(excluded.careers_url, ''), companies.careers_url),

@@ -96,17 +96,18 @@ class DonutPieChart(QWidget):
         total = sum(cnt for _, cnt in self.items) or 1
         top_items = self.items[:8]
         other_cnt = sum(cnt for _, cnt in self.items[8:])
-        display_items = list(top_items)
+        display_items = [(label, count, label) for label, count in top_items]
         if other_cnt > 0:
-            display_items.append((_("Other"), other_cnt))
+            display_items.append((_("Other (remaining)"), other_cnt, ""))
 
         current_angle = 90.0
-        for idx, (label, count) in enumerate(display_items):
+        for idx, (label, count, filter_val) in enumerate(display_items):
             pct = (count / total) * 100.0
             span = (count / total) * 360.0
             color_hex = COLOR_PALETTE[idx % len(COLOR_PALETTE)][0]
             self._slices.append({
                 "label": label,
+                "filter_value": filter_val,
                 "count": count,
                 "pct": pct,
                 "start_angle": current_angle,
@@ -159,11 +160,15 @@ class DonutPieChart(QWidget):
                 # Center click clears any active filter
                 self.slice_clicked.emit("")
             elif label:
-                if self.selected_label == label:
+                sl = next((s for s in self._slices if s["label"] == label), None)
+                f_val = sl.get("filter_value", label) if sl else label
+                if not f_val:
+                    return
+                if self.selected_label == f_val:
                     # Toggle off
                     self.slice_clicked.emit("")
                 else:
-                    self.slice_clicked.emit(label)
+                    self.slice_clicked.emit(f_val)
 
     def mouseMoveEvent(self, event):
         if not self._slices:
@@ -178,7 +183,11 @@ class DonutPieChart(QWidget):
         if label:
             sl = next((s for s in self._slices if s["label"] == label), None)
             if sl:
-                action = _("Click to unfilter") if self.selected_label == label else _("Click to filter dashboard")
+                f_val = sl.get("filter_value", label)
+                if not f_val:
+                    action = _("Remaining categories/domains combined (use bars below to filter)")
+                else:
+                    action = _("Click to unfilter") if self.selected_label == f_val else _("Click to filter dashboard")
                 tip = f"{sl['label']}: {sl['count']} ({sl['pct']:.1f}%)\n{action}"
                 QToolTip.showText(event.globalPosition().toPoint(), tip, self)
                 self.setCursor(Qt.PointingHandCursor)
@@ -651,9 +660,9 @@ class InsightsTab(QWidget):
         # Row 3: Sponsorship Breakdown Table
         self.spon_box = QGroupBox(_("Sponsorship by Category"))
         spon_vbox = QVBoxLayout(self.spon_box)
-        self.spon_table = QTableWidget(0, 5)
+        self.spon_table = QTableWidget(0, 7)
         set_table_header_labels(self.spon_table, [
-            _("Category"), _("Total"), _("Visa Yes"), _("Visa ?"), _("Reloc Yes")
+            _("Category"), _("Total"), _("Visa Yes"), _("Visa No"), _("Visa ?"), _("Reloc Yes"), _("Reloc No")
         ])
         self.spon_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.spon_table.verticalHeader().setVisible(False)
@@ -708,8 +717,8 @@ class InsightsTab(QWidget):
         for index,key in enumerate(('All Sources','Direct Employers Only','Aggregators / Agencies Only')):
             self.source_combo.setItemText(index,_(key))
         self.source_combo.blockSignals(False)
-        set_table_header_labels(self.spon_table, 
-            [_('Category'),_('Total'),_('Visa Yes'),_('Visa ?'),_('Reloc Yes')])
+        set_table_header_labels(self.spon_table,
+            [_('Category'),_('Total'),_('Visa Yes'),_('Visa No'),_('Visa ?'),_('Reloc Yes'),_('Reloc No')])
         self.role_skills.retranslate()
         self.refresh(auto_backfill=False)  # charts only, no hidden forced rebuild
 
@@ -949,6 +958,10 @@ class InsightsTab(QWidget):
                 item_vy.setTextAlignment(int(Qt.AlignCenter))
                 item_vy.setForeground(QColor("#059669"))  # emerald
 
+                item_vn = QTableWidgetItem(str(row["visa_no"]))
+                item_vn.setTextAlignment(int(Qt.AlignCenter))
+                item_vn.setForeground(QColor("#DC2626"))  # red
+
                 item_vu = QTableWidgetItem(str(row["visa_unk"]))
                 item_vu.setTextAlignment(int(Qt.AlignCenter))
                 item_vu.setForeground(QColor("#D97706"))  # amber
@@ -957,11 +970,17 @@ class InsightsTab(QWidget):
                 item_ry.setTextAlignment(int(Qt.AlignCenter))
                 item_ry.setForeground(QColor("#2563EB"))  # blue
 
+                item_rn = QTableWidgetItem(str(row["reloc_no"]))
+                item_rn.setTextAlignment(int(Qt.AlignCenter))
+                item_rn.setForeground(QColor("#DC2626"))  # red
+
                 self.spon_table.setItem(i, 0, item_cat)
                 self.spon_table.setItem(i, 1, item_tot)
                 self.spon_table.setItem(i, 2, item_vy)
-                self.spon_table.setItem(i, 3, item_vu)
-                self.spon_table.setItem(i, 4, item_ry)
+                self.spon_table.setItem(i, 3, item_vn)
+                self.spon_table.setItem(i, 4, item_vu)
+                self.spon_table.setItem(i, 5, item_ry)
+                self.spon_table.setItem(i, 6, item_rn)
 
             # Dynamically size spon_table to show rows cleanly
             row_count = len(spon_data)

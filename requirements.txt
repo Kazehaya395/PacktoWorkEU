@@ -14,4 +14,3 @@ PySide6-Essentials>=6.5.0
 # Build-time only: used by build_exe.ps1 / build_deb.sh / build_rpm.sh to
 # produce the bundle.
 pyinstaller>=6.0.0
-

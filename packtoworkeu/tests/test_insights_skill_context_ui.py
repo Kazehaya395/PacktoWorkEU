@@ -72,7 +72,7 @@ def test_collapsed_tools_and_assisted_instructions_switch_languages(tmp_path,mon
     try:
         assert tools.advanced_panel.isHidden() and not tools.advanced_toggle.isChecked()
         assert not tools._scanner_box.isHidden() and not tools._history_box.isHidden()
-        assert tools.turbo_cb.parentWidget()is tools.advanced_panel
+        assert tools.turbo_cb.parentWidget()is tools._scanner_box
         tools.advanced_toggle.setChecked(True)
         assert not tools.advanced_panel.isHidden()
         tools.advanced_toggle.setChecked(False)

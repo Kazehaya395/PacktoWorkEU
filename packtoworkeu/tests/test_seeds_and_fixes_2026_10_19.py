@@ -38,7 +38,60 @@ def test_spendesk_uses_the_teamtailor_careers_site():
     assert rows["Spendesk"]["provider"] == "teamtailor"
 
 
-def test_revision_sync_replaces_old_urls_keeps_user_rows(tmp_path, monkeypatch):
+def test_choco_bundled_url_and_url_changing_repair_are_preserved():
+    from packtoworkeu.scanning.ats import ats_scanner as ascan
+    scanner = ascan.ATSScanner(seed_file=str(sm.bundled_ats_path()), skip_preflight=True)
+    target = next(row for row in scanner.read_seed_file() if row["name"] == "Choco")
+    original = target["url"]
+    row = {"name": "Choco", "careers_url": original, "provider": "ashby",
+           "board_slug": "Choco", "notes": "user note"}
+    before = dict(row)
+    assert sm._apply_repairs_to_rows("ats", [row], log_fn=lambda *_: None) == 0
+    assert row == before
+
+
+def test_seed_repair_revision_migrates_existing_copy_without_wholesale_sync(
+        tmp_path, monkeypatch):
+    seeds = tmp_path / "seeds"
+    monkeypatch.setattr(sm, "SEEDS_DIR", seeds)
+    monkeypatch.setattr(sm, "user_ats_path", lambda: seeds / "company_ATS_seed.csv")
+    monkeypatch.setattr(sm, "user_career_path", lambda: seeds / "company_Career_seed.csv")
+    monkeypatch.setattr(sm, "ensure_user_seeds", lambda force=False: None)
+
+    ats = sm.read_seed_rows(sm.bundled_ats_path())
+    choco = next(row for row in ats["rows"] if row.get("name") == "Choco")
+    choco.update(careers_url="https://jobs.ashbyhq.com/choco?utm_source",
+                 provider="ashby", board_slug="Choco", notes="stale")
+    custom = {column: "" for column in ats["columns"]}
+    custom.update(name="My Custom Employer", careers_url="https://example.test/jobs",
+                  provider="auto")
+    ats["rows"].append(custom)
+    sm.write_seed_rows(seeds / "company_ATS_seed.csv", ats["columns"], ats["rows"])
+    career = sm.read_seed_rows(sm.bundled_career_path())
+    sm.write_seed_rows(seeds / "company_Career_seed.csv", career["columns"],
+                       career["rows"])
+
+    # Simulate an existing install on the current wholesale revision with the
+    # old merge stamp format. The repair revision must rerun exact repairs,
+    # without entering _sync_to_revision's wholesale replacement path.
+    (seeds / ".seed_revision").write_text(sm.SEED_REVISION, encoding="utf-8")
+    old_parts = [sm.SEED_REVISION]
+    for path in (sm.bundled_ats_path(), sm.bundled_career_path(),
+                 seeds / "company_ATS_seed.csv", seeds / "company_Career_seed.csv"):
+        stat = path.stat()
+        old_parts.append(f"{stat.st_mtime_ns}:{stat.st_size}")
+    (seeds / ".seed_merged_revision").write_text("|".join(old_parts),
+                                                  encoding="utf-8")
+
+    sm.merge_bundled_seeds(log_fn=lambda *_: None)
+    migrated = sm.read_seed_rows(seeds / "company_ATS_seed.csv")["rows"]
+    by_name = {row["name"]: row for row in migrated if row.get("name")}
+    assert by_name["Choco"]["careers_url"] == "https://jobs.ashbyhq.com/choco?utm_source"
+    assert by_name["My Custom Employer"]["careers_url"] == "https://example.test/jobs"
+    assert (seeds / ".seed_revision").read_text(encoding="utf-8") == sm.SEED_REVISION
+
+
+def test_revision_sync_preserves_existing_rows_and_user_urls(tmp_path, monkeypatch):
     seeds = tmp_path / "seeds"
     monkeypatch.setattr(sm, "SEEDS_DIR", seeds)
     monkeypatch.setattr(sm, "user_ats_path", lambda: seeds / "company_ATS_seed.csv")
@@ -156,7 +209,7 @@ def test_workable_jd_uses_job_api(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=None: _Resp(json.dumps(payload)))
+    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=None, context=None: _Resp(json.dumps(payload)))
     desc, loc, _org = scanner._workable_jd("https://apply.workable.com/avomind/j/38165AC2D5")
     assert "Consultant role." in desc and "Degree" in desc
     assert loc == "Munich, Bavaria, Germany"

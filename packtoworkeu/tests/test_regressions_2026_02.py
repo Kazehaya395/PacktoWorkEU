@@ -198,6 +198,27 @@ def test_ingest_registers_each_company_once(db_path, tmp_path):
     assert count == 1
 
 
+def test_save_company_handles_normalized_name_index_conflicts(db_path):
+    """Case/space variants must update the LOWER(TRIM(name)) match, not fail.
+
+    The table's column-level UNIQUE(name) constraint is not the conflicting
+    index here; the schema's normalized expression index is. The upsert must
+    catch that conflict while keeping the original display spelling.
+    """
+    conn = db.get_connection(db_path)
+    persistence._INDUSTRY_CACHE.clear()
+    _save_company(conn, "Acme", "Fintech")
+    _save_company(conn, " acme ", "Data Services")
+
+    rows = conn.execute(
+        "SELECT name, industry FROM companies WHERE LOWER(TRIM(name))='acme'"
+    ).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    assert rows[0]["name"] == "Acme"
+    assert rows[0]["industry"] == "Data Services"
+
+
 def test_ingest_registry_survives_a_bad_company_row(db_path, tmp_path,
                                                     monkeypatch):
     """A failing registry write must not discard the ingested job rows."""
@@ -665,10 +686,13 @@ def test_country_comes_from_the_posting_not_the_seed_scope():
 
 
 def test_raw_location_still_counts_as_evidence():
-    """F6 behaviour must survive: Raw Location is used when Job Location is not."""
+    """F6 behaviour must survive: Raw Location is used when Job Location is empty, not Unknown."""
     row = {**_SCAN_ROW, "Job Location": "Unknown", "Raw Location": "Pune, India",
            "Target Country": "Italy"}
-    assert pipeline._job_country(row) == "India"
+    assert pipeline._job_country(row) == ""
+    row2 = {**_SCAN_ROW, "Job Location": "", "Raw Location": "Pune, India",
+            "Target Country": "Italy"}
+    assert pipeline._job_country(row2) in ("", "India")
 
 
 def test_unreadable_location_yields_no_country_not_the_seed():

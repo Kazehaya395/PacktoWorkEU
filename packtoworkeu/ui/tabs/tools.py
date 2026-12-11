@@ -69,9 +69,8 @@ PAUSE_BTN_TOOLTIP = (
 INMEMORY_RESUME_TOOLTIP = (
     "Continue the paused scan where it stopped — same run, no loss.")
 STOP_BTN_TOOLTIP = (
-    "Stop the scan now and keep everything found so far. The stopped run "
-    "is checkpointed — Resume (the other button) starts a new scan for "
-    "the companies that were not finished, even after an app restart.")
+    "Force-stop the scan worker now. Already committed jobs are kept; "
+    "unfinished work can be resumed after stopping or restarting the app.")
 
 
 def _scan_status_text(status):
@@ -717,9 +716,6 @@ class ToolsTab(QWidget):
         self.refresh_jd_help = QLabel(_(REFRESH_HELP))
         self.refresh_jd_help.setWordWrap(True)
         advanced_layout.addWidget(self.refresh_jd_help)
-        # Moving the existing checkbox preserves its policy, state and signal.
-        self.turbo_cb.parentWidget().layout().removeWidget(self.turbo_cb)
-        advanced_layout.addWidget(self.turbo_cb)
         advanced_layout.addWidget(self._build_quality_group())
         advanced_layout.addWidget(self._build_freshness_group())
         self.advanced_panel.hide()
@@ -878,6 +874,12 @@ class ToolsTab(QWidget):
         self.repeat_summary.hide()
         self._last_repeat_summary = None
         lay.addWidget(self.repeat_summary)
+        self.retry_result_summary = QLabel("")
+        self.retry_result_summary.setWordWrap(True)
+        self.retry_result_summary.setTextFormat(Qt.PlainText)
+        self.retry_result_summary.setObjectName("RetryResultSummary")
+        self.retry_result_summary.hide()
+        lay.addWidget(self.retry_result_summary)
         self.scan_output_heading = QLabel(_("Live scan output"))
         self.scan_output_heading.setObjectName("SectionTitle")
         lay.addWidget(self.scan_output_heading)
@@ -974,6 +976,8 @@ class ToolsTab(QWidget):
         """Shared button/label setup when a scan campaign starts or resumes."""
         self.repeat_summary.hide()
         self._last_repeat_summary = None
+        self.retry_result_summary.clear()
+        self.retry_result_summary.hide()
         self.refresh_jd_cb.setEnabled(False)
         self.scan_started.emit()
         self.retry_portals_btn.hide()
@@ -1007,12 +1011,14 @@ class ToolsTab(QWidget):
             self._work_control = state
             self._render_work_progress()
         if state == "paused":
+            self.status_message.emit(_("Paused"))
             self.pause_btn.setEnabled(True)
             self.pause_btn.setText(_("Resume"))
             self.pause_btn.setToolTip(_(INMEMORY_RESUME_TOOLTIP))
             self.scan_status.setText(_("Paused"))
             self.stop_btn.setEnabled(True)
         elif state == "running":
+            self.status_message.emit(_("Scan running"))
             self.pause_btn.setEnabled(True)
             self.pause_btn.setText(_("Pause"))
             self.pause_btn.setToolTip(_(PAUSE_BTN_TOOLTIP))
@@ -1049,8 +1055,7 @@ class ToolsTab(QWidget):
             return
         answer = QMessageBox.question(
             self, _("Stop"),
-            _("Stop the running scan? Everything found so far is kept and "
-              "can be resumed later."),
+            _("Force-stop the running scan now? Already committed jobs are kept. Unfinished work can be resumed."),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
@@ -1149,13 +1154,27 @@ class ToolsTab(QWidget):
         info = getattr(self, '_retry_offer', None)
         if not info or self.coordinator.is_running() or getattr(self,'_assisted_busy',False) or self._review_busy:
             return
-        run, count, method, lines = info
+        run, count, method, lines = info[:4]
+        outcome = info[4] if len(info) > 4 else None
         box = QMessageBox(self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setWindowTitle(_('Retry incomplete results'))
-        box.setText(_('Start a new scan of {count} partial, unverified-empty or failed portals from {run}?').format(count=count,run=run))
-        box.setInformativeText(_('Only the listed ATS/career targets will run. The count is portals, not missing descriptions.') + '\n\n' + '\n'.join(lines[:12]))
-        if len(lines)>12: box.setDetailedText('\n'.join(lines))
+        box.setWindowTitle(_('Retry remaining issues') if outcome and outcome.get('retry_of') else _('Retry incomplete results'))
+        box.setText(_('Start a new scan of {count} incomplete target(s) from {run}?').format(count=count,run=run))
+        details = [_('Only the listed ATS/career targets will run. The count is targets, not missing descriptions.')]
+        if outcome and outcome.get('message'):
+            details.insert(0, outcome['message'])
+        target_names = [line.split(' — ', 1)[0] for line in lines[:12]]
+        if target_names:
+            summary_targets = ', '.join(target_names)
+            if len(lines) > 12:
+                summary_targets += f' (+{len(lines) - 12} more)'
+            details.append(summary_targets)
+        box.setInformativeText('\n\n'.join(details))
+        all_details = list(lines)
+        if outcome and outcome.get('review_lines'):
+            all_details += ['', _('Completed listings with description-only gaps; these are not portal retries:')] + outcome['review_lines']
+        if all_details:
+            box.setDetailedText('\n'.join(all_details))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         if box.exec() != QMessageBox.StandardButton.Yes:
@@ -1215,24 +1234,20 @@ class ToolsTab(QWidget):
             try:
                 checkpoint = db.get_resumable_scan(self.db_path)
                 offer = None
-                reviews = {}
+                outcome = None
                 if not arm_dialog:
-                    from packtoworkeu.application.scan_scope import retry_plan, target_key
+                    from packtoworkeu.application.scan_scope import retry_status
                     latest = db.list_scan_runs(self.db_path,limit=1)
                     if latest:
-                        rid = latest[0]['run_id']; reasons = {}
-                        plan = retry_plan(self.db_path,rid,reasons=reasons,reviews=reviews)
-                        if plan:
-                            lines = []
-                            for phase in ('ats','career'):
-                                for row in plan[phase]:
-                                    state, why = reasons[phase,target_key(row)]
-                                    lines.append(f"[{phase.upper()}] {row.get('seed_name') or row.get('name')} — {state}: {why}")
-                            offer = (rid,len(lines),plan['method'],lines)
+                        rid = latest[0]['run_id']
+                        outcome = retry_status(self.db_path, rid)
+                        if outcome and outcome['remaining']:
+                            lines = outcome['incomplete_lines']
+                            offer = (rid, outcome['remaining'], outcome['method'], lines, outcome)
             except Exception as exc:  # defensive: marshal, never crash
                 self._publish_resume_lookup((seq, "error", str(exc)))
             else:
-                self._publish_resume_lookup((seq, "ok", checkpoint, offer, list(reviews.values())))
+                self._publish_resume_lookup((seq, "ok", checkpoint, offer, outcome))
 
         threading.Thread(target=worker, name="ResumeLookup",
                          daemon=True).start()
@@ -1257,15 +1272,42 @@ class ToolsTab(QWidget):
         self._resume_dialog_armed = False
         if not arm_dialog:
             self._retry_offer = payload[3] if kind == 'ok' and len(payload)>3 else None
-            self._description_reviews = payload[4] if kind=='ok' and len(payload)>4 else []
-            missing = sum(total-readable for _,total,readable,_,_ in self._description_reviews)
+            outcome = payload[4] if kind == 'ok' and len(payload)>4 and isinstance(payload[4], dict) else None
+            self._description_reviews = list(outcome.get('reviews') or []) if outcome else []
+            missing = sum(max(0, total-readable) for _,total,readable,_,_ in self._description_reviews)
             self.description_review_btn.setVisible(bool(missing))
             self.description_review_btn.setText(_('Review unresolved descriptions') + f' ({missing})')
             self.retry_portals_btn.setEnabled(True)
             self.retry_portals_btn.setVisible(bool(self._retry_offer))
             if self._retry_offer:
-                self.retry_portals_btn.setText(_('Retry incomplete results') + f' ({self._retry_offer[1]})')
-                self.retry_portals_btn.setToolTip(self._retry_offer[0])
+                button_label = _('Retry remaining issues') if outcome and outcome.get('retry_of') else _('Retry incomplete results')
+                self.retry_portals_btn.setText(button_label + f' ({self._retry_offer[1]})')
+                parts = [outcome.get('message', '') if outcome else '']
+                if outcome and outcome.get('incomplete_lines'):
+                    parts.append(_('Still incomplete:') + '\n' + '\n'.join(outcome['incomplete_lines']))
+                if outcome and outcome.get('review_lines'):
+                    parts.append(_('Completed listings with description-only gaps (not portal retries):') + '\n' + '\n'.join(outcome['review_lines']))
+                self.retry_portals_btn.setToolTip('\n\n'.join(part for part in parts if part))
+            else:
+                self.retry_portals_btn.setToolTip('')
+            show_outcome = bool(outcome and (outcome.get('retry_of') or outcome.get('remaining') or outcome.get('reviews')))
+            if show_outcome:
+                display = outcome.get('message', '')
+                lines = outcome.get('incomplete_lines') or []
+                reviews = outcome.get('review_lines') or []
+                if lines:
+                    display += '\n\n' + '\n'.join(lines[:4])
+                    if len(lines) > 4:
+                        display += '\n' + _('…and {count} more. Use the retry button for the full list.').format(count=len(lines)-4)
+                if reviews:
+                    display += '\n\n' + '\n'.join(reviews[:2])
+                    if len(reviews) > 2:
+                        display += '\n' + _('…and {count} more description-review item(s).').format(count=len(reviews)-2)
+                self.retry_result_summary.setText(display)
+                self.retry_result_summary.setVisible(True)
+            else:
+                self.retry_result_summary.clear()
+                self.retry_result_summary.hide()
             self._apply_resume_probe(data if kind == "ok" else None)
             return
         self.scan_phase.setText("")

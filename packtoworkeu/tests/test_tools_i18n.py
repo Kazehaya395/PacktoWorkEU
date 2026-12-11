@@ -42,7 +42,7 @@ def test_pause_resume_and_tooltips_follow_language(db_path):
         # Construct while Italian — this is how the stale strings appeared.
         set_locale("it")
         tab = _make_tools(db_path)
-        assert tab.resume_btn.text() == "Riprendi"
+        assert tab.resume_btn.text() == "Riprendi scansione interrotta"
         assert tab.pause_btn.text() == "Pausa"
         assert tab.stop_btn.text() == "Ferma"
         # The checkpoint-Resume tooltip (Resume button) keeps the
@@ -50,19 +50,19 @@ def test_pause_resume_and_tooltips_follow_language(db_path):
         assert "non completate" in tab.resume_btn.toolTip()
         # Pause = in-place suspend, Stop = checkpoint + later resume.
         assert "nuova scansione" in tab.pause_btn.toolTip()
-        assert "Riprendi" in tab.stop_btn.toolTip()
+        assert "riprese" in tab.stop_btn.toolTip()
 
         # Switch to English: NOTHING may stay Italian.
         set_locale("en")
         tab.retranslate()
-        assert tab.resume_btn.text() == "Resume"
+        assert tab.resume_btn.text() == "Resume interrupted scan"
         assert tab.pause_btn.text() == "Pause"
         assert tab.stop_btn.text() == "Stop"
         assert "Riprendi" not in (tab.resume_btn.text()
                                   + (tab.resume_btn.toolTip() or ""))
         # Hover text is English too (the reported bug).
         assert "Press Resume to continue instantly" in tab.pause_btn.toolTip()
-        assert "checkpointed" in tab.stop_btn.toolTip()
+        assert "resumed" in tab.stop_btn.toolTip()
         assert "Continua" not in (tab.resume_btn.toolTip() or "")
         assert "Scan every seeded company" in tab.scan_btn.toolTip()
         assert "Scansiona" not in (tab.scan_btn.toolTip() or "")
@@ -73,8 +73,8 @@ def test_pause_resume_and_tooltips_follow_language(db_path):
         assert tab.pause_btn.text() == "Pausa"
         assert "nuova scansione" in tab.pause_btn.toolTip()
         assert tab.stop_btn.text() == "Ferma"
-        assert "Riprendi" in tab.stop_btn.toolTip()
-        assert tab.resume_btn.text() == "Riprendi"
+        assert "riprese" in tab.stop_btn.toolTip()
+        assert tab.resume_btn.text() == "Riprendi scansione interrotta"
     finally:
         set_locale("en")
 

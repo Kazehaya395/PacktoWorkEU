@@ -350,6 +350,14 @@ def _row_to_job(row: dict, *, source_subtype: str = "direct", run_id: str,
         proof = jd_proof_lookup(job['url'], job.get('description',''))
         if proof:
             job['support_evidence_type'] = str(job.get('support_evidence_type') or '') + '; ' + proof
+    if 'jd_read_status=' not in str(job.get('support_evidence_type') or ''):
+        desc_len = len(str(job.get('description') or '').strip())
+        if desc_len == 0:
+            existing_ev = str(job.get('support_evidence_type') or '').strip()
+            job['support_evidence_type'] = f"{existing_ev}; jd_read_status=empty" if existing_ev else "jd_read_status=empty"
+        elif desc_len < 200:
+            existing_ev = str(job.get('support_evidence_type') or '').strip()
+            job['support_evidence_type'] = f"{existing_ev}; jd_read_status=thin" if existing_ev else "jd_read_status=thin"
     from packtoworkeu.core.job_identity import administrative_action
     if administrative_action(job.get('url',''),job.get('title','')):
         return None

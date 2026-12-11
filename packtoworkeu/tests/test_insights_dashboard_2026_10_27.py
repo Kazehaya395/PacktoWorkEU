@@ -101,7 +101,7 @@ def test_dashboard_sponsor_strings_have_italian_translations():
 
 def test_insights_progress_row_hides_after_completion(tmp_path, monkeypatch):
     path = _synthetic_db(tmp_path, monkeypatch)
-    monkeypatch.setattr(insights_mod.QTimer, "singleShot", lambda msec, fn: fn())
+    monkeypatch.setattr(insights_mod.QTimer, "singleShot", lambda msec, *args: args[-1]())
     tab = insights_mod.InsightsTab(path, defer_load=True)
     tab.insights_progress_row.show()
 

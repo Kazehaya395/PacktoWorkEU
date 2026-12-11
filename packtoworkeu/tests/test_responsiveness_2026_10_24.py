@@ -61,14 +61,17 @@ class Notice:
 
 # 2026-11-08: both issues remain visible, but JD-only queue entries are
 # diagnostic-only; neither finish notice launches or repeats collection.
-@pytest.mark.parametrize('mode,ingested,queue',[('blocked',10,1),('listingwall',0,1)])
+@pytest.mark.parametrize('mode,ingested,queue',[('blocked',10,0),('listingwall',0,1)])
 def test_real_http_pipeline_full_window_notice_does_not_wait_for_hidden_reads(window,local_board,tmp_path,monkeypatch,heartbeat,mode,ingested,queue):
     from packtoworkeu.application import seed_manager
     from packtoworkeu.scanning import pipeline
     from packtoworkeu.scanning.career import career_scanner as career
     from packtoworkeu.ui.tabs import tools
-    local_board['mode']=mode;seed=tmp_path/'seed.csv';out=tmp_path/'exports';out.mkdir()
+    local_board['mode']=mode;data_dir=tmp_path/'data';seeds_dir=data_dir/'seeds';seeds_dir.mkdir(parents=True,exist_ok=True)
+    seed=seeds_dir/'company_Career_seed.csv';out=data_dir/'scan_output';out.mkdir(parents=True,exist_ok=True)
+    monkeypatch.setenv('PACKTOWORKEU_DATA_DIR',str(data_dir))
     write_csv(seed,[dict(name='Generic Board',careers_url=local_board['url'],provider='auto',source_type='recruiter',target_country='Global',scope_policy='seed_url',enabled='true')])
+    write_csv(seeds_dir/'company_ATS_seed.csv',[])
     monkeypatch.setattr(seed_manager,'user_career_path',lambda:seed)
     monkeypatch.setattr(seed_manager,'user_ats_path',lambda:seed)
     monkeypatch.setattr(seed_manager,'ensure_user_seeds',lambda:pytest.fail('runtime seed audit'))
@@ -91,9 +94,10 @@ def test_real_http_pipeline_full_window_notice_does_not_wait_for_hidden_reads(wi
     wait_until(lambda:bool(captured),15)
     wait_until(lambda:bool(captured))
     result=captured[0]
-    assert result['status']=='partial'and result['ingested']==ingested
+    assert result['status']=='partial' and result['ingested']==ingested
     assert len(db.list_blocked_portals(window.db_path))==queue
-    assert dict(db.list_blocked_portals(window.db_path)[0])['access_scope'] == ('details' if mode=='blocked' else 'listing')
+    if queue:
+        assert dict(db.list_blocked_portals(window.db_path)[0])['access_scope'] == ('details' if mode=='blocked' else 'listing')
     assert not hidden and len(Notice.records)==queue
     if queue:
         assert result['queue_persisted']is True

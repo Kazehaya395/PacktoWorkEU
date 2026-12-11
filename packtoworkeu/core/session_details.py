@@ -52,31 +52,122 @@ class DetailResult:
     browser_evidence:dict|None=None
 
 
+_BODY_NOISE_RE = re.compile(r'(?is)<(script|style|svg|noscript)\b[^>]*>.*?</\1>')
+_BODY_SKIP_RE = re.compile(r'(?i)cookie|consent|breadcrumb|related[-_ ]|recommend')
+_BODY_SPECIFIC_RE = re.compile(r'(?i)job[-_ ]?description|job[-_ ]?details?|vacancy[-_ ]?description|posting[-_ ]?content|jobPostingDescription')
+_SPECIFIC_HTML_HINT_RE = re.compile(r'(?i)itemprop\s*=\s*["\']description["\']|job[-_ ]?description|job[-_ ]?details?|vacancy[-_ ]?description|posting[-_ ]?content|jobPostingDescription')
+_SPECIFIC_OPEN_RE = re.compile(
+    r'''(?is)<([a-z][a-z0-9:-]*)\b[^>]*?(?:itemprop\s*=\s*["']description["']|\b(?:id|class|data-automation-id)\s*=\s*["'][^"']*(?:job[-_ ]?description|job[-_ ]?details?|vacancy[-_ ]?description|posting[-_ ]?content|jobPostingDescription)[^"']*["'])[^>]*>'''
+)
+_VOID_TAGS = frozenset(('br','hr','img','input','meta','link','source','wbr','area','base','embed','col','param','track'))
+_SKIP_TAGS = frozenset(('script','style','noscript','nav','footer','header','aside','form'))
+_BLOCK_TAGS = frozenset(('br','p','div','li','h1','h2','h3','section','article'))
+_LABEL_ATTRS = frozenset(('id','class','data-automation-id'))
+
+
+def _strip_body_noise(html):
+    return _BODY_NOISE_RE.sub(' ', html) if html else ''
+
+
+def _extract_specific_html_fragments(stripped):
+    """Slice only semantic description subtrees so huge pages avoid full HTMLParser walks."""
+    if not stripped:
+        return ''
+    out = []
+    pos = 0
+    for _ in range(12):
+        hint = _SPECIFIC_HTML_HINT_RE.search(stripped, pos)
+        if not hint:
+            break
+        lt = stripped.rfind('<', pos, hint.start())
+        if lt < 0:
+            pos = hint.end()
+            continue
+        gt = stripped.find('>', hint.end())
+        if gt < 0:
+            break
+        open_tag = stripped[lt:gt + 1]
+        m = _SPECIFIC_OPEN_RE.match(open_tag)
+        if not m:
+            pos = gt + 1
+            continue
+        tag = m.group(1).lower()
+        if tag in _VOID_TAGS:
+            pos = gt + 1
+            continue
+        depth = 1
+        scan = re.compile(rf'(?is)<(/?){re.escape(tag)}\b[^>]*>')
+        end = len(stripped)
+        for t in scan.finditer(stripped, gt + 1):
+            depth += -1 if t.group(1) else 1
+            if depth == 0:
+                end = t.end()
+                break
+        out.append(stripped[lt:end])
+        pos = end
+    return '\n'.join(out)
+
+
 class _Body(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack=[];self.body=[];self.main=[];self.specific=[];self.h1=[]
+        self._skip_depth=0
     def handle_starttag(self,tag,attrs):
-        attrs=dict(attrs);parent=self.stack[-1][1:]if self.stack else(False,False,False,False)
-        skip,main,specific,heading=parent
-        label=' '.join((attrs.get('id',''),attrs.get('class',''),attrs.get('data-automation-id','')))
-        skip=skip or tag in('script','style','noscript','nav','footer','header','aside','form')or bool(re.search(r'(?i)cookie|consent|breadcrumb|related[-_ ]|recommend',label))
-        main=main or tag in('main','article')
-        specific=specific or attrs.get('itemprop')=='description'or bool(re.search(r'(?i)job[-_ ]?description|vacancy[-_ ]?description|posting[-_ ]?content|jobPostingDescription',label))
-        heading=heading or tag=='h1'
-        if tag not in('br','hr','img','input','meta','link','source','wbr','area','base','embed'):
+        if self._skip_depth:
+            if tag not in _VOID_TAGS:
+                self.stack.append((tag,True,False,False,False))
+                self._skip_depth+=1
+            return
+        if self.stack:
+            _,skip,main,specific,heading=self.stack[-1]
+        else:
+            skip=main=specific=heading=False
+        if tag in _SKIP_TAGS:
+            skip=True
+        elif attrs:
+            label_parts=None
+            for k,v in attrs:
+                if not v:continue
+                if k=='itemprop' and v=='description':
+                    specific=True
+                elif k in _LABEL_ATTRS:
+                    if label_parts is None:label_parts=[v]
+                    else:label_parts.append(v)
+            if label_parts:
+                label=' '.join(label_parts) if len(label_parts)>1 else label_parts[0]
+                if _BODY_SKIP_RE.search(label):
+                    skip=True
+                elif not specific and _BODY_SPECIFIC_RE.search(label):
+                    specific=True
+        if not skip:
+            if tag in ('main','article'):main=True
+            if tag=='h1':heading=True
+            if tag in _BLOCK_TAGS:
+                self.body.append('\n')
+                if main:self.main.append('\n')
+                if specific:self.specific.append('\n')
+        if tag not in _VOID_TAGS:
             self.stack.append((tag,skip,main,specific,heading))
-        if tag in('br','p','div','li','h1','h2','h3','section','article')and not skip:self.body.append('\n');self.main.append('\n');self.specific.append('\n')
+            if skip:self._skip_depth=1
     def handle_endtag(self,tag):
-        for n in range(len(self.stack)-1,-1,-1):
-            if self.stack[n][0]==tag:self.stack=self.stack[:n];break
+        stack=self.stack
+        for n in range(len(stack)-1,-1,-1):
+            if stack[n][0]==tag:
+                del stack[n:]
+                self._skip_depth=1 if (stack and stack[-1][1]) else 0
+                break
     def handle_data(self,value):
-        skip,main,specific,heading=self.stack[-1][1:]if self.stack else(False,False,False,False)
-        if skip:return
-        self.body.append(value)
-        if main:self.main.append(value)
-        if specific:self.specific.append(value)
-        if heading:self.h1.append(value)
+        if self._skip_depth:return
+        if self.stack:
+            _,skip,main,specific,heading=self.stack[-1]
+            if skip:return
+            self.body.append(value)
+            if main:self.main.append(value)
+            if specific:self.specific.append(value)
+            if heading:self.h1.append(value)
+        else:
+            self.body.append(value)
 
 
 def _nodes(value):
@@ -113,7 +204,7 @@ def parse_detail(text,url,final_url,scanner,title='',browser_evidence=None):
     if browser_evidence and browser_evidence.get('listing_ready')and not browser_evidence.get('detail_ready'):
         result.status='empty';result.reason='current rendered document is a listing, not the requested primary JD';return result
     nodes=[]
-    for payload in re.findall(r'''(?is)<script\b[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>''',text):
+    for payload in re.findall(r'''(?is)<script\b[^>]*type=["']application/ld\+json(?:\s*;[^"']*)?["'][^>]*>(.*?)</script>''',text):
         try:nodes.extend(_nodes(json.loads(payload)))
         except (ValueError,TypeError):pass
     data=None
@@ -143,12 +234,13 @@ def parse_detail(text,url,final_url,scanner,title='',browser_evidence=None):
         if isinstance(description,dict):description=description.get('text')or''
         if isinstance(description,list):description=' '.join(str(x)for x in description)
         result.country=structured_job_country(json.dumps(primary),getattr(scanner,'_ISO3_TO_COUNTRY',{}))
-        parsed_location=''
-        try:
-            _desc,parsed_location,result.hiring_org=scanner._parse_detail_html('<script type="application/ld+json">'+json.dumps(primary)+'</script>')
-        except Exception:pass
+        ho=primary.get('hiringOrganization')
+        if isinstance(ho,dict):
+            result.hiring_org=str(ho.get('name') or '').strip()[:120]
+        elif isinstance(ho,str):
+            result.hiring_org=ho.strip()[:120]
         structured_locations=structured_job_locations(primary)
-        structured_location=' | '.join(structured_locations) or parsed_location
+        structured_location=' | '.join(structured_locations)
         # A country-only schema value must not erase this same posting's
         # explicit city+country title. Conflicting countries still favor schema.
         from packtoworkeu.core.location_country import country_from_location
@@ -176,23 +268,32 @@ def parse_detail(text,url,final_url,scanner,title='',browser_evidence=None):
             result.method='rendered_visible_primary'+(' + jobposting_jsonld'if primary is not None else'')
             result.status='truncated'if result.truncated else'readable';return result
     if len(description)>=200:
-        # Some sites publish a short JSON-LD preview but expose a longer
-        # primary description container. Prefer that semantic container, not
-        # arbitrary whole-page marketing/recommended-job text.
-        body_candidate=_Body()
-        try:body_candidate.feed(text)
-        except Exception:pass
-        specific=normalize_jd_text(' '.join(body_candidate.specific))
-        if len(specific)>len(description):
-            description=specific;result.method+=' + description_container'
+        # Some sites publish a short JSON-LD preview (<1200 chars) but expose
+        # a longer primary description container. Skip the extra DOM scan once
+        # JSON-LD already supplies a full job description.
+        if len(description)<1200 and (len(description)<400 or _SPECIFIC_HTML_HINT_RE.search(text)):
+            stripped=_strip_body_noise(text)
+            fragments=_extract_specific_html_fragments(stripped)
+            if fragments:
+                body_candidate=_Body()
+                try:body_candidate.feed(fragments)
+                except Exception:pass
+                specific=normalize_jd_text(' '.join(body_candidate.specific))
+                if len(specific)>len(description):
+                    description=specific;result.method+=' + description_container'
         result.text=description[:MAX_JD_CHARS];result.truncated=len(description)>MAX_JD_CHARS
         result.status='truncated'if result.truncated else'readable';return result
     if len(nodes)>1 and primary is None:
         result.status='empty';result.reason='multiple unmatched JobPosting objects; primary JD unproven';return result
     if final_url and administrative_action(final_url):
         result.status='empty';result.reason='detail redirected to administrative action';return result
+    stripped_body=_strip_body_noise(text)
+    if not _SPECIFIC_HTML_HINT_RE.search(stripped_body) and not re.search(r'(?i)<h1\b', stripped_body):
+        result.text=description[:MAX_JD_CHARS]
+        result.status='thin'if result.text else'empty';result.reason='no substantial primary JD text'
+        return result
     body=_Body()
-    try:body.feed(text)
+    try:body.feed(stripped_body)
     except Exception:pass
     heading=normalize_jd_text(' '.join(body.h1))
     hrefs=set(re.findall(r'''(?i)href\s*=\s*["']([^"']+)''',text))

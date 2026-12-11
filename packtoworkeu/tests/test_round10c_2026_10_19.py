@@ -105,7 +105,7 @@ def test_detail_page_h2_title_is_used_when_h1_is_portal_name(monkeypatch):
         def read(self, n=None): return self.body.encode()
     html = ("<html><head><title>Jobdetail</title></head><body>"
             "<h1>Jobdetail</h1><h2>Role Overview</h2><h2>CFO</h2></body></html>")
-    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=None: Resp(html))
+    monkeypatch.setattr(cs.urllib.request, "urlopen", lambda req, timeout=None, **kwargs: Resp(html))
     got = _career()._title_from_detail_page(
         "https://www.workinaustria.com/en/employees/jobs/jobdetail/8250/cfo", "Work in Austria")
     assert got == "CFO"

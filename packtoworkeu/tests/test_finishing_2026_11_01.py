@@ -43,7 +43,13 @@ def test_actual_career_raw_rescue_admission_to_csv(tmp_path,monkeypatch,rescue):
     monkeypatch.setattr(scanner,'_fetch_provider_jobs',lambda target:(jobs,'offline provider fixture'))
     def resolve(url,*args):calls.append(url);return resolved[url]
     monkeypatch.setattr(scanner,'_title_from_url_slug',resolve if rescue=='slug' else lambda url:'')
-    monkeypatch.setattr(scanner,'_title_from_detail_page',resolve if rescue=='detail' else lambda *a:pytest.fail('unexpected detail fetch'))
+    def no_unexpected_fetch(url, *args):
+        # A fragment-only posting is deliberately rejected by the real detail
+        # rescue before transport, so mimic that contract in this fixture.
+        if '#job=' in url.lower():
+            return ''
+        pytest.fail('unexpected detail fetch')
+    monkeypatch.setattr(scanner,'_title_from_detail_page',resolve if rescue=='detail' else no_unexpected_fetch)
     monkeypatch.setattr(scanner,'_detail_page_is_listing',lambda *a:False)
     for name in ('_get_or_launch_worker_browser','_http_fetch_with_retry','_fetch_jd_text'):
         monkeypatch.setattr(scanner,name,lambda *a,**k:pytest.fail('unexpected network/browser'))

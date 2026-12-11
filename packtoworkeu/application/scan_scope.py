@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 
 from packtoworkeu.db import database as db
-from packtoworkeu.scanning.common import is_transient_transport_failure
+from packtoworkeu.scanning.common import is_transient_transport_failure, is_dns_failure
 
 
 def target_key(row):
@@ -72,16 +72,23 @@ def _completed_listing_review(row):
         return None
     ats_source_short = False
     if row['scanner'] == 'ats':
-        # Only direct nonempty Workday API descriptions with a reconciled
-        # listing census qualify. Failed/unattempted reads remain retryable.
+        # Only direct nonempty Workday API descriptions or complete single-shot
+        # ATS listings with a reconciled listing census qualify.
+        # Failed/unattempted reads remain retryable.
         listings = [re.fullmatch(r'Workday listing complete: observed=(\d+); total=(\d+)', p) for p in pieces]
         listings = [m for m in listings if m]
         captures = [re.fullmatch(r'Workday descriptions captured: nonempty=(\d+)', p) for p in pieces]
         captures = [m for m in captures if m]
+        ats_listings = [re.fullmatch(r'ATS listing complete: observed=(\d+); total=(\d+)', p) for p in pieces]
+        ats_listings = [m for m in ats_listings if m]
         observed = int(coverage[0].get('observed',0))
-        if (len(listings)!=1 or listings[0][1]!=listings[0][2] or
-                len(captures)!=1 or int(captures[0][1])!=observed or
-                any(int(v) for k,v in coverage[0].items() if k not in ('observed','readable','thin'))):
+        workday_ok = (len(listings) == 1 and listings[0][1] == listings[0][2]
+                      and len(captures) == 1 and int(captures[0][1]) == observed
+                      and not any(int(v) for k, v in coverage[0].items() if k not in ('observed', 'readable', 'thin')))
+        ats_ok = (len(ats_listings) == 1 and ats_listings[0][1] == ats_listings[0][2]
+                  and int(ats_listings[0][1]) >= observed
+                  and not any(int(v) for k, v in coverage[0].items() if k not in ('observed', 'readable', 'thin', 'empty')))
+        if not (workday_ok or ats_ok):
             return None
         ats_source_short = True
     elif len(census)!=1:
@@ -103,6 +110,197 @@ def _completed_listing_review(row):
             [p.partition(': ')[2] for p in pieces if p.startswith('response evidence:') or (ats_source_short and p.startswith('Workday descriptions captured:'))])
 
 
+def _retry_reason(row, status=None):
+    """Explain an unfinished target and give the next action, not just its status."""
+    row = dict(row)
+    status = str(status or row.get('status') or '').strip().casefold()
+    error = str(row.get('error') or '').strip()
+    diagnostics = str(row.get('diagnostics') or '')
+    text = f'{error} | {diagnostics}'
+    lower = text.casefold()
+    short_error = re.sub(r'\s+', ' ', error).strip()[:220]
+
+    if 'seed identity conflict' in lower or 'identity mismatch' in lower:
+        detail = f' ({short_error})' if short_error else ''
+        return ('Seed/configuration mismatch' + detail +
+                '. Correct the employer name or official careers URL in Data Management, '
+                'then start a fresh Custom Scan. Retry reuses this saved scope and will not fix the mismatch.')
+
+    # A 404 can mean a stale board/route. Do not tell users to keep retrying a
+    # URL that returned a definitive not-found response.
+    if re.search(r'\bhttp(?:\s*error)?\s*[:=_ -]?\s*404\b|\bhttp_status\s*=\s*404\b|\bstatus\s*=\s*404\b|\b404\s+not found\b', lower):
+        detail = f' ({short_error})' if short_error else ''
+        return ('The saved scan route/resource returned HTTP 404' + detail +
+                '. Verify the official board URL/provider in Data Management; if the seed is wrong, '
+                'correct it and start a fresh Custom Scan. Retry repeats the saved URL.')
+
+    # Listing outcomes and past transport events are different facts. A 429
+    # observed earlier does not prove what finally stopped pagination.
+    listing_failures = re.findall(r'listing incomplete:\s*([^|\n]+)', diagnostics, re.I)
+    listing = re.search(r'(?:workday\s+)?observed\s*=\s*(\d+)\s*;\s*total\s*=\s*(\d+)', diagnostics, re.I)
+    coverage_rows = re.findall(r'JD coverage: ([^|\n]+)', diagnostics, re.I)
+    coverage = dict(re.findall(r'(\w+)=(\d+)', coverage_rows[-1])) if coverage_rows else {}
+    throttles = [int(n) for n in re.findall(r'throttled_429\s*=\s*(\d+)', diagnostics, re.I)]
+    count = max(throttles, default=0)
+    history = f' Earlier responses: {count} requests throttled (HTTP 429).' if count else ''
+    facts = []
+    if listing:
+        facts.append(f'listing {listing.group(1)}/{listing.group(2)} observed')
+    if coverage and int(coverage.get('observed', 0)):
+        facts.append(f"descriptions readable {coverage.get('readable', '0')}/{coverage['observed']}")
+    prefix = '; '.join(facts) + '. ' if facts else ''
+    # A count-only census is not a terminal failure. Prefer a separate
+    # recorded Error when it supplies the actual cause.
+    last_listing = listing_failures[-1].strip() if listing_failures else ''
+    count_only = bool(re.fullmatch(r'(?:Workday\s+)?observed\s*=\s*\d+\s*;\s*total\s*=\s*\d+', last_listing, re.I))
+    terminal = error if error and (not last_listing or count_only) else last_listing
+    if is_dns_failure(terminal) or 'err_internet_disconnected' in terminal.casefold():
+        return (prefix + 'A network/DNS interruption stopped this target. Keep any saved rows; '
+                'check connectivity and review the Run Log before a targeted retry.' + history)
+    if terminal and is_transient_transport_failure(terminal):
+        return (prefix + 'A network/transport interruption stopped listing collection. '
+                'Keep saved rows and review the Run Log; retry this target only when connectivity is stable.' + history)
+    if listing_failures and not re.search(r'\b429\b', terminal, re.I) and (re.search(r'repeated a page|duplicates excluded|empty_listing_item', diagnostics, re.I)):
+        return (prefix + 'The listing could not be reconciled because pages repeated, '
+                'contained duplicate or incomplete posting identities. The saved results are kept; '
+                'the reported total is not proof the missing postings can be recovered. Review the Run Log before a targeted retry.' + history)
+
+    has_429 = (re.search(r'\b429\b', re.sub(r'throttled_429\s*=\s*\d+', '', lower))
+               or count > 0)
+    if has_429:
+        workday = ('workday' in lower or 'workday' in str(row.get('provider') or '').casefold()
+                   or 'myworkdayjobs.com' in str(row.get('seed_url') or '').casefold())
+        terminal_429 = bool(re.search(r'\b429\b', terminal, re.I))
+        if terminal_429:
+            if workday:
+                return (prefix + 'Listing stopped on HTTP 429 rate limiting. Keep the result marked partial; '
+                        'the scanner uses bounded Workday cooldowns and page retries. '
+                        'Do not bulk retry or repeatedly relaunch while the provider is rate-limiting.' + history)
+            return (prefix + 'The provider rate-limited this target with HTTP 429. '
+                    'Keep saved results and wait before a targeted retry.')
+        return (prefix + 'HTTP 429 rate limiting occurred during this attempt, but the final cause '
+                'is not established by that count alone. Keep saved results and review the Run Log.' + history)
+
+    if re.search(r'\b(?:401|403)\b|blocked access|blocked by bot protection|challenge page|human verification|captcha|access denied', lower):
+        return ('The portal refused automated access or showed a verification/access wall. '
+                'The scanner already performs bounded automatic retries and known route fallbacks where supported; '
+                'it will not try to bypass a human challenge. Keep the target marked blocked/partial and review the Run Log; '
+                'do not repeatedly relaunch scans while the same wall persists. If the portal explicitly requires a person, '
+                'use Assisted Ingestion where appropriate and resume only after access is restored.')
+
+    if status == 'unverified_empty' or 'stated total' in lower and 'exceeds' in lower:
+        return ('No postings were verified, so this is not a confirmed empty board. '
+                'Check the saved URL/provider and the Run Log; after confirming the route, retry this target alone.')
+
+    if is_transient_transport_failure(error, diagnostics):
+        return ('A temporary network/timeout failure interrupted this target. The scanner has exhausted its bounded transport retries '
+                '(and uses a delayed recovery probe on supported fallbacks). Keep any saved rows and review the Run Log; '
+                'do not relaunch the full plan immediately. If a later targeted attempt is necessary, wait until connectivity is stable.')
+
+    listing_issue = re.search(r'listing incomplete:\s*([^|]+)', diagnostics, re.I)
+    if listing_issue:
+        issue = re.sub(r'\s+', ' ', listing_issue.group(1)).strip()
+        return (f'The listing did not finish/reconcile ({issue}). Open View Run Log; if this repeats after '
+                'a cool-down, check the seed/provider route or pagination instead of retrying the whole set again.')
+
+    coverage_rows = re.findall(r'JD coverage: ([^|\n]+)', diagnostics, re.I)
+    coverage = dict(re.findall(r'(\w+)=(\d+)', coverage_rows[-1])) if coverage_rows else {}
+    observed = int(coverage.get('observed', 0))
+    readable = int(coverage.get('readable', 0))
+    if observed > readable:
+        gaps = [f'{key}={value}' for key, value in coverage.items()
+                if key not in ('observed', 'readable') and int(value)]
+        suffix = f" ({', '.join(gaps)})" if gaps else ''
+        return (f'This target is still partial; descriptions readable {readable}/{observed}{suffix}. '
+                'This retry rescans the saved portal route, not just unread descriptions. '
+                'If the listing itself was complete, use Review unresolved descriptions instead of another portal retry.')
+
+    if error:
+        return (f'Scan error: {short_error or error[:220]}. Open View Run Log for the full evidence. '
+                'If the seed URL/provider is wrong, correct it in Data Management and start a fresh Custom Scan; '
+                'Retry reuses the saved scope.')
+    return ('The target remains partial, but the log does not identify a transient or configuration cause. '
+            'Open View Run Log before repeating it; if the same result recurs, verify the seed/provider rather than retrying unchanged.')
+
+
+def retry_status(db_path, run_id):
+    """Summarize a finished exact-scope run for the Tools tab and retry dialog."""
+    run = db.get_scan_run(db_path, run_id)
+    if not run or run['status'] not in ('completed', 'partial', 'error'):
+        return None
+    scope = load_plan(db_path, run_id)
+    if scope is None:
+        return None
+
+    reasons, reviews = {}, {}
+    pending = retry_plan(db_path, run_id, reasons=reasons, reviews=reviews)
+    pending = pending or dict(ats=[], career=[])
+    scope_rows = {(phase, target_key(row)): row
+                  for phase in ('ats', 'career') for row in scope[phase]}
+
+    def label(row):
+        name = str(row.get('seed_name') or row.get('name') or row.get('company') or 'Unknown target')
+        country = str(row.get('target_country') or '').strip()
+        if country and country.casefold() != 'global':
+            name += f' [{country}]'
+        return name
+
+    incomplete_lines = []
+    for phase in ('ats', 'career'):
+        for row in pending[phase]:
+            state, why = reasons.get((phase, target_key(row)), ('incomplete', 'Open View Run Log for details.'))
+            incomplete_lines.append(f'[{phase.upper()}] {label(row)} — {state}: {why}')
+
+    review_rows = []
+    review_lines = []
+    for (phase, key), review in reviews.items():
+        row = scope_rows.get((phase, key), {})
+        name, observed, readable, counts, _samples = review
+        review_rows.append(review)
+        missing = max(0, int(observed) - int(readable))
+        gaps = ', '.join(f'{kind}: {count}' for kind, count in counts.items() if count)
+        suffix = f' ({gaps})' if gaps else ''
+        display_name = label(row) if row else str(name or 'Unknown target')
+        review_lines.append(
+            f'[{phase.upper()}] {display_name} — listing complete; descriptions readable '
+            f'{readable}/{observed}, {missing} unresolved{suffix}. Use Review unresolved descriptions; no portal rescan is indicated.')
+
+    total = len(scope['ats']) + len(scope['career'])
+    remaining = len(incomplete_lines)
+    parent = str(scope.get('retry_of') or '').strip()
+    if parent:
+        message = (f'Retry of {parent} finished for {len(scope["ats"])} ATS and '
+                   f'{len(scope["career"])} career target(s).')
+    else:
+        message = (f'Latest scan finished for {len(scope["ats"])} ATS and '
+                   f'{len(scope["career"])} career target(s).')
+    if remaining:
+        if parent:
+            message += f' This retry did not resolve all targets; {remaining} target(s) remain incomplete.'
+        else:
+            message += f' Still incomplete: {remaining} target(s).'
+        message += ' The list below explains why and what to do next.'
+    else:
+        message += ' No portal targets remain eligible for retry.'
+    if review_rows:
+        message += (f' Separately, {len(review_rows)} completed listing(s) have unresolved descriptions; '
+                    'these do not need a portal rescan. Use Review unresolved descriptions.')
+
+    return {
+        'run_id': run_id,
+        'retry_of': parent,
+        'method': scope.get('method') or run['method'],
+        'attempted_ats': len(scope['ats']),
+        'attempted_career': len(scope['career']),
+        'total': total,
+        'remaining': remaining,
+        'incomplete_lines': incomplete_lines,
+        'reviews': review_rows,
+        'review_lines': review_lines,
+        'message': message,
+    }
+
+
 def retry_plan(db_path, run_id, *, reasons=None, reviews=None):
     """New campaign using only final unsuccessful routes of a finished run."""
     run = db.get_scan_run(db_path, run_id)
@@ -116,7 +314,7 @@ def retry_plan(db_path, run_id, *, reasons=None, reviews=None):
         from packtoworkeu.scanning.common import contradicted_zero
         import re
         states = {}
-        for r in conn.execute('SELECT scanner,seed_name,company,target_country,seed_url,status,jobs_found,error,diagnostics FROM scan_log WHERE run_id=? ORDER BY id',(run_id,)):
+        for r in conn.execute('SELECT scanner,seed_name,company,target_country,seed_url,provider,status,jobs_found,error,diagnostics FROM scan_log WHERE run_id=? ORDER BY id',(run_id,)):
             key = (r['scanner'],target_key(dict(r)))
             status = r['status']; diag = r['diagnostics'] or ''
             conflict = not r['jobs_found'] and contradicted_zero(diag)
@@ -127,20 +325,28 @@ def retry_plan(db_path, run_id, *, reasons=None, reviews=None):
                 if review: reviews[key] = review
             states[key] = 'detail_review' if review else status
             if reasons is not None:
-                coverage = re.findall(r'JD coverage: ([^|\n]+)',diag)
+                why = _retry_reason(dict(r), status=status)
+                coverage = re.findall(r'JD coverage: ([^|\n]+)', diag)
                 parts = dict(re.findall(r'(\w+)=(\d+)',coverage[-1])) if coverage else {}
-                if conflict: why = 'zero harvested; reported total is positive'
-                elif status=='unverified_empty': why = 'zero harvested; empty listing not verified'
-                elif r['error']: why = str(r['error']).splitlines()[0][:180]
-                elif parts and int(parts.get('observed',0))>int(parts.get('readable',0)):
-                    why = ', '.join(f'{k}: {v}' for k,v in parts.items() if k not in ('observed','readable') and int(v))
-                else: why = 'listing or detail coverage incomplete'
                 notes = []
                 if 'shared detail time budget exhausted' in diag: notes.append('detail time limit reached')
                 if 'LIST budget reached' in diag: notes.append('listing also stopped before its last page')
                 if parts.get('unattempted','0') != '0' and 'budget_skipped=' in diag: notes.append('previously unread postings remain')
-                if notes: why += ' — ' + '; '.join(notes)
-                reasons[key] = (status,why)
+                if notes: why += ' Additional evidence: ' + '; '.join(notes) + '.'
+                reasons[key] = (status, why)
+
+        # A target in the frozen scope with no final scan_log row is not a
+        # success. Treat it as incomplete and say explicitly that its outcome
+        # was never recorded, rather than silently removing it from Retry.
+        for phase in ('ats', 'career'):
+            for target in plan[phase]:
+                key = (phase, target_key(target))
+                if key not in states:
+                    states[key] = 'error'
+                    if reasons is not None:
+                        reasons[key] = ('error',
+                            'No scan-log outcome was saved for this target. Open View Run Log; '
+                            'it may not have started or the run may have stopped before recording it.')
 
     finally:
         conn.close()

@@ -185,7 +185,8 @@ def test_final_reporter_replaces_auxiliary_memberships_and_can_clear_to_zero():
     r = TaskReporter(SimpleNamespace(_detail_state=state), 'career', lines.append)
     key = r.begin(target)
     r._snapshot(key)
-    final = dict(observed=2, readable=1, thin=0, empty=0, failed=0, blocked=0, unattempted=1)
+    final = dict(observed=2, readable=1, thin=0, empty=0, failed=0,
+                 rate_limited=0, automatic_check=0, blocked=0, unattempted=1)
     r.end(key, 'partial', coverage=final)
     model = ScanProgressState()
     for line in lines: model.apply(parse_event(line))

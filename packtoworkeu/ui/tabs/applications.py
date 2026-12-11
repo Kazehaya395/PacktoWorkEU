@@ -214,7 +214,7 @@ class ApplicationsTab(QWidget):
         self._editing_url = v[COL_URL]
         status = v[COL_STATUS] if v[COL_STATUS] in APP_STATUSES else "saved"
         self.status_combo.setCurrentIndex(self.status_combo.findData(status))
-        self.notes_edit.clear()
+        self.notes_edit.setText(v[COL_NOTES])
         self.form.show()
 
     def _hide_form(self):
@@ -226,11 +226,11 @@ class ApplicationsTab(QWidget):
         if not self._editing_url:
             return
         v = self._selected_row_values()
-        if not v:
+        if not v or v[COL_URL] != self._editing_url:
             return
         old_status = v[COL_STATUS]
         new_status = self.status_combo.currentData()
-        notes = self.notes_edit.text().strip()
+        notes = self.notes_edit.text()
         db.upsert_application(
             self.db_path,
             job_url=self._editing_url,

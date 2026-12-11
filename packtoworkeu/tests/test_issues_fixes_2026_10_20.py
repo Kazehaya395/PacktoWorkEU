@@ -115,16 +115,15 @@ def test_issue6_philips_french_pedagogical_support_visant():
 
 
 def test_issue7_catawiki_seed_placement():
-    with open(SEEDS / "company_ATS_seed.csv", encoding="utf-8") as f:
-        ats_lines = [l.strip() for l in f if l.startswith("Catawiki,")]
-    with open(SEEDS / "company_Career_seed.csv", encoding="utf-8-sig") as f:
-        career_lines = [l.strip() for l in f if l.startswith("Catawiki,")]
-
-    # Distinct user-selected targets may exist in both phases. Do not migrate
-    # or delete either route merely to match an older bundled-seed revision.
-    assert len(ats_lines)==len(career_lines)==1
-    assert "https://job-boards.greenhouse.io/catawiki" in ats_lines[0]
-    assert "https://catawiki.careers/vacancies" in career_lines[0]
+    import csv
+    # Quoted fields are valid CSV; inspect parsed rows rather than text prefixes.
+    with open(SEEDS / "company_ATS_seed.csv", encoding="utf-8-sig", newline="") as f:
+        ats = [r for r in csv.DictReader(f) if r.get("name") == "Catawiki"]
+    with open(SEEDS / "company_Career_seed.csv", encoding="utf-8-sig", newline="") as f:
+        career = [r for r in csv.DictReader(f) if r.get("name") == "Catawiki"]
+    assert len(ats) == len(career) == 1
+    assert ats[0]['careers_url'] == 'https://job-boards.greenhouse.io/catawiki'
+    assert career[0]['careers_url'] == 'https://catawiki.careers/vacancies'
 
 
 def test_issue8_anthropic_affirmative_commitment():

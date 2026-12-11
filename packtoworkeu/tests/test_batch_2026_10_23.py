@@ -269,12 +269,12 @@ def test_hardware_scaling_strict_low_spec_vs_capable_desktop_autoboost(monkeypat
     monkeypatch.delenv("PACKTOWORKEU_HTTP_WORKERS", raising=False)
     common.set_high_performance(False)
 
-    # Dual-core / 8 GB laptop -> strict conservative caps
+    # Dual-core / 8 GB laptop (4 GB free) -> browser=1, company=2, dynamic I/O HTTP <= 6
     monkeypatch.setattr(common, "host_workers_limits", lambda: (2, 8 * gib, 4 * gib))
     assert common.is_strict_low_spec() is True
     assert common.recommended_workers("browser") == 1
     assert common.recommended_workers("company") == 2
-    assert common.recommended_workers("http") <= 3
+    assert 4 <= common.recommended_workers("http") <= 6
 
     # Quad-core / 8 GB laptop -> strict conservative caps
     monkeypatch.setattr(common, "host_workers_limits", lambda: (4, 8 * gib, 5 * gib))
@@ -585,6 +585,8 @@ def test_short_tail_of_progress_flushes_while_scan_is_blocking(tmp_path, monkeyp
         return {"status": "completed"}
     monkeypatch.setattr(pipeline, "run_scan", fake_run)
     coordinator = ScanCoordinator(str(tmp_path / "jobs.db"))
+    from packtoworkeu.tests._fake_scan_process import install
+    install(coordinator, fake_run)
     def receive(message):
         messages.append(message)
         delivered.set()

@@ -39,9 +39,6 @@ def test_coordinator_tracks_stop_and_grace():
         c.stop()
         assert c.is_stopping()
         assert c.stopping_elapsed() >= 0.0
-        assert not c.stop_grace_exceeded()
-        # Backdate the stop request: the grace is now spent.
-        c._stop_requested_at = time.monotonic() - 10_000
         assert c.stop_grace_exceeded()
         # A second stop() must not restart the clock.
         first = c._stop_requested_at
@@ -54,11 +51,9 @@ def test_coordinator_tracks_stop_and_grace():
 
 def test_stop_grace_default_and_env_override(monkeypatch):
     monkeypatch.delenv("PACKTOWORKEU_STOP_GRACE_SEC", raising=False)
-    assert sc_mod.ScanCoordinator.stop_grace_sec() == 75.0
-    monkeypatch.setenv("PACKTOWORKEU_STOP_GRACE_SEC", "30")
-    assert sc_mod.ScanCoordinator.stop_grace_sec() == 30.0
+    assert sc_mod.ScanCoordinator.stop_grace_sec() == 0.0
     monkeypatch.setenv("PACKTOWORKEU_STOP_GRACE_SEC", "junk")
-    assert sc_mod.ScanCoordinator.stop_grace_sec() == 75.0
+    assert sc_mod.ScanCoordinator.stop_grace_sec() == 0.0
 
 
 # ── bounded pool join ───────────────────────────────────────────────────────
@@ -156,7 +151,7 @@ def test_close_event_force_close_source_pins():
     app_src = pathlib.Path(cs.__file__).with_name("career_scanner.py")
     ui_app = (pathlib.Path(cs.__file__).parents[2]
               / "ui" / "app.py").read_text(encoding="utf-8")
-    assert "stop_grace_exceeded" in ui_app
+    assert "coordinator.is_running()" in ui_app
     assert "_force_close" in ui_app
     assert "Force close" in ui_app
     # The old unclosable trap message must be gone.

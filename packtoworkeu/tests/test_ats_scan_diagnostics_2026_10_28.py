@@ -222,7 +222,7 @@ def test_workday_entries_without_title_or_path_are_counted_not_quarantined():
 # ── P1: Personio detail pass, fixture only ───────────────────────────────────
 
 _PERSONIO_XML = """<?xml version="1.0" encoding="UTF-8"?>
-<positionList>
+<workzag-jobs>
   <position><id>1</id><name>Backend Engineer</name>
     <office>Amsterdam, NL</office><department>Platform</department>
     <employmentType>Full-time</employmentType>
@@ -233,7 +233,7 @@ _PERSONIO_XML = """<?xml version="1.0" encoding="UTF-8"?>
   <position><id>3</id><name>Shell Page</name>
     <office>Berlin, DE</office>
     <jobUrl>https://acme.jobs.personio.de/job/3</jobUrl></position>
-</positionList>"""
+</workzag-jobs>"""
 
 _PERSONIO_PAGE = """<html><body>
 <nav><a href="/">Jobs home</a><a href="/imprint">Imprint</a></nav>

@@ -65,7 +65,7 @@ def test_static_harvest_decodes_href_and_title(monkeypatch):
     monkeypatch.setattr(
         career.urllib.request,
         "urlopen",
-        lambda _req, timeout=None: _fake_response(html),
+        lambda _req, timeout=None, context=None: _fake_response(html),
     )
 
     jobs, diag = career.fetch_static_jobs(
@@ -89,7 +89,7 @@ def test_static_harvest_does_not_error_on_entity_only_page(monkeypatch):
     monkeypatch.setattr(
         career.urllib.request,
         "urlopen",
-        lambda _req, timeout=None: _fake_response(html),
+        lambda _req, timeout=None, context=None: _fake_response(html),
     )
     jobs, diag = career.fetch_static_jobs(
         "https://example.com/careers", min_jobs=1

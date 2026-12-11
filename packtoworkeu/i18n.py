@@ -562,6 +562,10 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "Skill": "Competenza",
         "Other": "Altro",
         "Reloc Yes": "Trasfer. Sì",
+        "Visa No": "Visto No",
+        "Reloc No": "Trasfer. No",
+        "Other (remaining)": "Altre (rimanenti)",
+        "Remaining categories/domains combined (use bars below to filter)": "Altre categorie/settori combinati (usa le barre sotto per filtrare)",
         "Source:": "Fonte:",
         "Target URL": "URL di destinazione",
         "Total": "Totale",
@@ -1564,7 +1568,7 @@ _ACCESS_OUTCOME_UI_IT = {
     'Final JD outcomes: {checked}/{observed} classified; {unattempted} not attempted. Readable full descriptions: {readable}/{observed} ({readable_percent}%). No JD workers are running.': 'Esiti JD finali: {checked}/{observed} classificati; {unattempted} non tentati. Descrizioni complete leggibili: {readable}/{observed} ({readable_percent}%). Nessun processo JD in esecuzione.',
     'Classification includes readable, thin, empty, failed and blocked outcomes. It is not the percentage of readable descriptions. Unattempted is not proof of blocked access. Saved jobs are retained.': 'La classificazione comprende esiti leggibili, brevi, vuoti, falliti e bloccati. Non indica la percentuale di descrizioni leggibili. Non tentato non prova un blocco di accesso. Le offerte salvate sono conservate.',
     'Select a queue row to read the full access reason and latest result.': 'Seleziona una riga per leggere il motivo completo e l’ultimo risultato.',
-    'Job details only: the scanner read the listing but could not read some descriptions. {reason}': 'Solo dettagli: lo scanner ha letto l’elenco, ma non alcune descrizioni. {reason}',
+    'Job details only: the scanner read the listing but could not read some descriptions. This message alone does not establish listing completeness. {reason}': 'Solo dettagli: lo scanner ha letto l’elenco, ma non alcune descrizioni. Questo messaggio da solo non dimostra che l’elenco sia completo. {reason}',
     'Listing access unresolved. This does not mean there are no vacancies. {reason}': 'Accesso all’elenco non risolto. Non significa che non ci siano offerte. {reason}',
 }
 for _key,_value in _ACCESS_OUTCOME_UI_IT.items():
@@ -1689,3 +1693,26 @@ _ROLE_SKILLS_IT = {
 }
 LANGUAGES['it'].update(_ROLE_SKILLS_IT)
 LANGUAGES['en'].update({k:k for k in _ROLE_SKILLS_IT})
+
+_SCAN_PROCESS_IT = {
+    'Scan running': 'Scansione in corso',
+    'Force-stop the running scan now? Already committed jobs are kept. Unfinished work can be resumed.': 'Arrestare subito il processo di scansione? Gli annunci già salvati vengono conservati. Le attività non terminate potranno essere riprese.',
+    'Stop the scan and close now? Already committed jobs are kept. Unfinished work can be resumed.': 'Arrestare la scansione e chiudere subito? Gli annunci già salvati vengono conservati. Le attività non terminate potranno essere riprese.',
+    'Force-stop the scan worker now. Already committed jobs are kept; unfinished work can be resumed after stopping or restarting the app.': 'Arresta subito il processo di scansione. Gli annunci già salvati vengono conservati; le attività non terminate potranno essere riprese anche dopo il riavvio dell’app.',
+}
+LANGUAGES['it'].update(_SCAN_PROCESS_IT)
+LANGUAGES['en'].update({k:k for k in _SCAN_PROCESS_IT})
+
+
+_RETRY_REVIEW_IT = {
+    'Completed listings with description-only gaps (not portal retries):': 'Elenchi completi con sole descrizioni mancanti (non sono tentativi di ripetere i portali):',
+    'Completed listings with description-only gaps; these are not portal retries:': 'Elenchi completi con sole descrizioni mancanti; non sono tentativi di ripetere i portali:',
+    'Only the listed ATS/career targets will run. The count is targets, not missing descriptions.': 'Saranno elaborati solo i portali ATS/Career elencati. Il conteggio riguarda i portali, non le descrizioni mancanti.',
+    'Retry remaining issues': 'Riprova i problemi rimanenti',
+    'Start a new scan of {count} incomplete target(s) from {run}?': 'Avviare una nuova scansione dei {count} portali incompleti della scansione {run}?',
+    'Still incomplete:': 'Ancora incompleti:',
+    '…and {count} more description-review item(s).': '…e altre {count} voci da esaminare per le descrizioni.',
+    '…and {count} more. Use the retry button for the full list.': '…e altri {count}. Usa il pulsante Riprova per l’elenco completo.',
+}
+LANGUAGES['it'].update(_RETRY_REVIEW_IT)
+LANGUAGES['en'].update({key: key for key in _RETRY_REVIEW_IT})

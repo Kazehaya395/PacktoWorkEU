@@ -100,6 +100,10 @@ def test_transient_failure_retries_exact_frontier_and_retains_partial(monkeypatc
         if 'startrow=1' in u and (persistent or calls.count(u) == 1): raise TimeoutError('read operation timed out')
         return Response(page(1 if 'startrow' not in u else 2 if 'startrow=1' in u else 3))
     monkeypatch.setattr(cs.urllib.request, 'urlopen', fetch)
+    # Continuation pages use a redirect-restricting opener, not urlopen.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *handlers: SimpleNamespace(
+        open=lambda req, timeout=None: fetch(req, timeout, cs.tls_context(req.full_url))))
     rows, note = cs.fetch_static_jobs(seed, min_jobs=1, deadline=time.monotonic()+10, cursor_io={'save':saved.append})
     assert calls.count(seed) == 1 and calls.count(seed+'?startrow=1') == 2
     if persistent:
@@ -117,6 +121,10 @@ def test_no_automatic_retry_of_rate_limit_or_certificate_failure(monkeypatch, er
         if len(calls) > 1: raise error
         return Response(page(1))
     monkeypatch.setattr(cs.urllib.request, 'urlopen', fetch)
+    # Continuation pages use a redirect-restricting opener, not urlopen.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *handlers: SimpleNamespace(
+        open=lambda req, timeout=None: fetch(req, timeout, cs.tls_context(req.full_url))))
     rows, note = cs.fetch_static_jobs(seed, min_jobs=1)
     assert len(calls) == 2 and len(rows) == 1 and note.complete is False
 
@@ -125,6 +133,10 @@ def test_expired_deadline_makes_no_next_page_request(monkeypatch):
     calls = []
     def fetch(req, timeout, context): calls.append(req.full_url); return Response(page(1))
     monkeypatch.setattr(cs.urllib.request, 'urlopen', fetch)
+    # Continuation pages use a redirect-restricting opener, not urlopen.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *handlers: SimpleNamespace(
+        open=lambda req, timeout=None: fetch(req, timeout, cs.tls_context(req.full_url))))
     rows, note = cs.fetch_static_jobs('https://jobs.pradagroup.com/search/', min_jobs=1, deadline=time.monotonic()-1)
     assert not calls and not rows and 'deadline exhausted' in note and note.complete is False
 
@@ -148,6 +160,10 @@ def test_retry_allowance_is_bounded_across_entire_listing(monkeypatch):
         n = int(parse_qs(urlsplit(u).query).get('startrow', ['0'])[0]) + 1
         return Response(page(n, total=10))
     monkeypatch.setattr(cs.urllib.request, 'urlopen', fetch)
+    # Continuation pages use a redirect-restricting opener, not urlopen.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *handlers: SimpleNamespace(
+        open=lambda req, timeout=None: fetch(req, timeout, cs.tls_context(req.full_url))))
     rows, note = cs.fetch_static_jobs(seed, min_jobs=1)
     assert len(rows) == 4 and len(calls) == 8 and not note.complete
 
@@ -162,5 +178,9 @@ def test_cancel_between_retry_attempts_is_not_swallowed(monkeypatch):
     def check():
         if len(calls) >= 2: raise ScanCancelled('user stopped')
     monkeypatch.setattr(cs.urllib.request, 'urlopen', fetch)
+    # Continuation pages use a redirect-restricting opener, not urlopen.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *handlers: SimpleNamespace(
+        open=lambda req, timeout=None: fetch(req, timeout, cs.tls_context(req.full_url))))
     with pytest.raises(ScanCancelled): cs.fetch_static_jobs(seed, min_jobs=1, checkpoint=check)
     assert len(calls) == 2

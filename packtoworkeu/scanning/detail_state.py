@@ -34,6 +34,9 @@ class DetailRequestState:
         self.http_retried = set()
         self.owners = {}
         self.memberships = {}
+        # Explicit provider API to public posting identity mappings, scoped
+        # to one target. These are coverage-only, not additional incidents.
+        self.coverage_sources = {}
         self.outcomes = {}
         self.scopes = {}
         self.total = 0
@@ -47,6 +50,17 @@ class DetailRequestState:
             with self.lock:
                 self.owners.setdefault(url,scope)
                 self.memberships.setdefault(url,set()).add(scope)
+
+    def link_coverage_source(self, scope, posting_url, response_url):
+        """Attribute a known provider detail response to its exact posting.
+
+        This does not register a second blocked incident or infer a link from
+        similar-looking paths. Adapters must construct both URLs from the same
+        explicit provider posting identity.
+        """
+        if scope and posting_url and response_url:
+            with self.lock:
+                self.coverage_sources[(scope, posting_url)] = response_url
 
     def owner(self,url):
         return self.owners.get(url) or urlsplit(url).netloc.lower()
@@ -287,6 +301,10 @@ class DetailRequestState:
             result=Counter(observed=len(selected),readable=0,thin=0,empty=0,failed=0,blocked=0,unattempted=0)
             for url in selected:
                 value=self.outcomes.get(url,{})
+                if not value:
+                    source=self.coverage_sources.get((scope,url))
+                    if source and scope in self.memberships.get(source,()):
+                        value=self.outcomes.get(source,{})
                 saved=str(jd_lookup(url) or '') if callable(jd_lookup) else ''
                 if len(saved.strip())>=200 or value.get('kind')=='readable':
                     result['readable']+=1
@@ -320,8 +338,8 @@ class DetailRequestState:
             data['counts'][kind] += amount
 
     #: names shown by transport_summary(), in order
-    TRANSPORT_KEYS = ('retries', 'throttled_429', 'server_5xx',
-                      'network_errors', 'detail_errors', 'no_id',
+    TRANSPORT_KEYS = ('retries', 'recovery_probes', 'throttled_429', 'retry_after_deferred',
+                      'server_5xx', 'network_errors', 'detail_errors', 'no_id',
                       'empty_listing_item', 'dropped_no_id',
                       'skipped_external_url', 'no_container',
                       'budget_skipped')
