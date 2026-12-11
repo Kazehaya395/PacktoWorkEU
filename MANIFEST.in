@@ -1,4 +1,0 @@
-# Runtime data needed by installations built from the source distribution.
-recursive-include packtoworkeu/data *.json *.csv *.png *.ico
-recursive-include packtoworkeu/db *.sql
-recursive-include packtoworkeu/insights *.json *.csv
