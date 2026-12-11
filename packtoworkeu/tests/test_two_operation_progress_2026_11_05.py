@@ -213,6 +213,8 @@ def test_real_coordinator_emits_structured_state_and_finalization(monkeypatch):
         return dict(status='completed', ingested=0)
     monkeypatch.setattr(pipeline, 'run_scan', fake_run)
     coordinator = ScanCoordinator()
+    from packtoworkeu.tests._fake_scan_process import install
+    install(coordinator, fake_run)
     snapshots, finished = [], []
     coordinator.work_progress.connect(snapshots.append)
     coordinator.finished.connect(finished.append)

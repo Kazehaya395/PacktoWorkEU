@@ -585,6 +585,8 @@ def test_short_tail_of_progress_flushes_while_scan_is_blocking(tmp_path, monkeyp
         return {"status": "completed"}
     monkeypatch.setattr(pipeline, "run_scan", fake_run)
     coordinator = ScanCoordinator(str(tmp_path / "jobs.db"))
+    from packtoworkeu.tests._fake_scan_process import install
+    install(coordinator, fake_run)
     def receive(message):
         messages.append(message)
         delivered.set()

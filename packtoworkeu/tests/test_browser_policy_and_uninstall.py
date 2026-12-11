@@ -314,7 +314,13 @@ def test_linux_pre_removal_hook_delegates_each_account_and_preserves_upgrade(tmp
     }.items():
         path=commands/name;path.write_text(body);path.chmod(0o755)
     executable=tmp_path/'PacktoWorkEU';executable.write_text('#!/bin/sh\nexit 0\n');executable.chmod(0o755)
-    script=tmp_path/'pre-remove';script.write_text(hook.replace('/opt/packtoworkeu/PacktoWorkEU',str(executable)))
+    import shlex
+    # Only replace the two executable uses, preserving the hook's quoted case
+    # patterns and supporting the spaces in pytest's temporary path.
+    quoted = shlex.quote(str(executable))
+    hook = hook.replace('[ -x /opt/packtoworkeu/PacktoWorkEU ]', f'[ -x {quoted} ]')
+    hook = hook.replace('/opt/packtoworkeu/PacktoWorkEU --purge-user-data', quoted + ' --purge-user-data')
+    script=tmp_path/'pre-remove';script.write_text(hook)
     env=dict(os.environ,PATH=str(commands)+os.pathsep+os.environ['PATH'])
     assert subprocess.run(['/bin/sh','-n',str(script)],env=env,capture_output=True).returncode==0
     assert subprocess.run(['/bin/sh',str(script),upgrade],env=env,capture_output=True).returncode==0 and not log.exists()
@@ -339,6 +345,7 @@ def test_source_purge_cli_works_headlessly_without_custom_env(tmp_path):
 
 
 def test_freezer_hook_excludes_hermetic_browser_data_and_binaries():
+    pytest.importorskip('PyInstaller')
     import runpy
     hook=Path(__file__).parents[2]/'build_hooks/hook-playwright.py'
     namespace=runpy.run_path(str(hook));filter_items=namespace['without_browser_cache']

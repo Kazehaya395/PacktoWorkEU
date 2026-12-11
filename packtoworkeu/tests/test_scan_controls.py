@@ -315,6 +315,8 @@ def test_pause_resume_stop_end_to_end(db_path, monkeypatch):
 
     monkeypatch.setattr(pipeline, "run_scan", fake_run_scan)
     tab = _make_tab(db_path)
+    from packtoworkeu.tests._fake_scan_process import install
+    install(tab.coordinator, fake_run_scan)
     tab.show()
 
     tab.start_scan()

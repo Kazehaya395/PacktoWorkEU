@@ -38,41 +38,16 @@ def test_spendesk_uses_the_teamtailor_careers_site():
     assert rows["Spendesk"]["provider"] == "teamtailor"
 
 
-def test_choco_uses_official_hibob_portal_through_generic_browser_fallback(monkeypatch):
+def test_choco_bundled_url_and_url_changing_repair_are_preserved():
     from packtoworkeu.scanning.ats import ats_scanner as ascan
-
-    scanner = ascan.ATSScanner(seed_file=str(sm.bundled_ats_path()),
-                               skip_preflight=True)
+    scanner = ascan.ATSScanner(seed_file=str(sm.bundled_ats_path()), skip_preflight=True)
     target = next(row for row in scanner.read_seed_file() if row["name"] == "Choco")
-    assert target["url"] == "https://choco.careers.hibob.com/"
-    assert target["ats_type"] == "auto"
-    assert scanner._sniff_ats_type(target["url"]) == ""  # no unsupported API adapter
-
-    calls = []
-    monkeypatch.setattr(ascan, "fetch_static_jobs",
-                        lambda *a, **k: ([], "fixture: JS-rendered portal"))
-    monkeypatch.setattr(scanner, "browser_fallback",
-                        lambda row: calls.append(row["url"]) or ["fixture jobs"])
-    assert scanner.scan_target(target) == ["fixture jobs"]
-    assert calls == ["https://choco.careers.hibob.com/"]
-
-
-def test_choco_seed_repair_migrates_only_the_unchanged_ashby_row():
-    old_url = "https://jobs.ashbyhq.com/choco?utm_source"
-    row = {"name": "Choco", "careers_url": old_url, "provider": "ashby",
-           "board_slug": "Choco", "notes": "old seed"}
-    log = []
-    assert sm._apply_repairs_to_rows("ats", [row], log_fn=log.append) == 1
-    assert row["careers_url"] == "https://choco.careers.hibob.com/"
-    assert row["provider"] == "auto"
-    assert "generic browser DOM fallback" in row["notes"]
-    assert "fields: careers_url, provider, notes" in log[0]
-
-    deliberate = {"name": "Choco", "careers_url": old_url,
-                  "provider": "greenhouse", "board_slug": "Choco"}
-    assert sm._apply_repairs_to_rows("ats", [deliberate],
-                                     log_fn=lambda *_: None) == 0
-    assert deliberate["careers_url"] == old_url
+    original = target["url"]
+    row = {"name": "Choco", "careers_url": original, "provider": "ashby",
+           "board_slug": "Choco", "notes": "user note"}
+    before = dict(row)
+    assert sm._apply_repairs_to_rows("ats", [row], log_fn=lambda *_: None) == 0
+    assert row == before
 
 
 def test_seed_repair_revision_migrates_existing_copy_without_wholesale_sync(
@@ -111,12 +86,12 @@ def test_seed_repair_revision_migrates_existing_copy_without_wholesale_sync(
     sm.merge_bundled_seeds(log_fn=lambda *_: None)
     migrated = sm.read_seed_rows(seeds / "company_ATS_seed.csv")["rows"]
     by_name = {row["name"]: row for row in migrated if row.get("name")}
-    assert by_name["Choco"]["careers_url"] == "https://choco.careers.hibob.com/"
+    assert by_name["Choco"]["careers_url"] == "https://jobs.ashbyhq.com/choco?utm_source"
     assert by_name["My Custom Employer"]["careers_url"] == "https://example.test/jobs"
     assert (seeds / ".seed_revision").read_text(encoding="utf-8") == sm.SEED_REVISION
 
 
-def test_revision_sync_replaces_old_urls_keeps_user_rows(tmp_path, monkeypatch):
+def test_revision_sync_preserves_existing_rows_and_user_urls(tmp_path, monkeypatch):
     seeds = tmp_path / "seeds"
     monkeypatch.setattr(sm, "SEEDS_DIR", seeds)
     monkeypatch.setattr(sm, "user_ats_path", lambda: seeds / "company_ATS_seed.csv")

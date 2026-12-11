@@ -81,7 +81,7 @@ def local_board():
 
 # 2026-11-08: surface a JD-only access issue, never mislabel it as a
 # blocked listing or start another listing crawl. Saved jobs remain intact.
-@pytest.mark.parametrize('mode,expected_status,queue_count',[('blocked','partial',1),('readable','completed',0),('thin','partial',0)])
+@pytest.mark.parametrize('mode,expected_status,queue_count',[('blocked','partial',0),('readable','completed',0),('thin','partial',0)])
 @pytest.mark.parametrize('custom',[False,True])
 def test_actual_regular_transport_enrichment_pipeline_queue(local_board,tmp_path,monkeypatch,mode,expected_status,queue_count,custom):
     from packtoworkeu.application import seed_manager
@@ -243,7 +243,7 @@ def test_ats_real_fetch_block_record_survives_swallowed_provider_detail(tmp_path
     monkeypatch.setattr(ats,'urlopen',deny)
     # Like an API adapter that keeps the listing after its detail failure:
     try:scanner._get_json(url)
-    except urllib.error.HTTPError:pass
+    except (urllib.error.HTTPError, RuntimeError):pass
     incidents=scanner._detail_state.scope_blocked(scope)
     assert len(incidents)==1 and incidents[0]['url']==url
     assert 'challenge' in incidents[0]['reason']
@@ -300,12 +300,10 @@ def test_actual_workday_nested_http_failure_to_ats_pipeline_queue(local_board,tm
     summary=pipeline.run_scan(db_path=path,run_ats=True,run_career=False,only_ats=['Generic Workday'])
     assert summary['ingested']==2 and summary['status']=='partial'
     # A diagnostic-only JD queue row does not re-crawl the readable listing.
-    assert len(summary['blocked_portals']) == 1
-    assert summary['blocked_portals'][0]['access_scope'] == 'details' 
+    assert len(summary['blocked_portals']) == 0
     assert any('ThreadPoolExecutor' in name for name in workers)
-    assert len(db.list_blocked_portals(path))==1
-    assert dict(db.list_blocked_portals(path)[0])['access_scope'] == 'details'
-    assert_actual_finish_notice(summary,path,monkeypatch,1)
+    assert len(db.list_blocked_portals(path))==0
+    assert_actual_finish_notice(summary,path,monkeypatch,0)
     log=read_csv(summary['artifacts']['ats']['scan_log'])[0]
     assert log['Status']=='partial' and 'blocked access:' in log['Diagnostics']
     assert '100001' in log['Diagnostics'] or any('100001' in (r['Message']+r['Diagnostics']) for r in read_csv(summary['artifacts']['ats']['errors']))

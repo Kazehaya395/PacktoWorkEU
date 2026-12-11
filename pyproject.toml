@@ -23,6 +23,7 @@ dependencies = [
     "regex>=2024.11.6",
     "playwright>=1.49.0,<2.0.0",
     "PySide6-Essentials>=6.5.0",
+    "pytest>=9.2.0",
 ]
 
 [project.optional-dependencies]

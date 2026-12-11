@@ -369,6 +369,10 @@ def test_dotlinkers_seed_and_real_posting_shapes_are_admitted_and_paged(monkeypa
         return _HtmlResponse(responses[url], url)
 
     monkeypatch.setattr(cs.urllib.request, "urlopen", fake_urlopen)
+    class FixtureOpener:
+        def open(self, req, timeout=None):
+            return fake_urlopen(req, timeout=timeout)
+    monkeypatch.setattr(cs.urllib.request, "build_opener", lambda *_: FixtureOpener())
     jobs, diagnostic = cs.fetch_static_jobs(
         seed,
         url_validator=scanner.is_valid_job_url,
@@ -568,3 +572,14 @@ def test_mixed_country_observed_location_list_selects_only_explicit_target(
     assert scanner._location_in_target_country(
         raw_location, {"target_country": target_country},
     ) == expected
+
+
+def test_title_rescue_never_uses_listing_heading_as_posting_title():
+    scanner = cs.CareerPortalScanner(input_csv='unused', skip_preflight=True)
+    url = 'https://fixture.invalid/jobs/software-engineer-12345'
+    scanner._detail_state.put(url, ('', '', ''), metadata={
+        'listing': True, 'titles': ['Software Engineer']})
+    assert scanner._title_from_detail_page(url, 'Fixture') == ''
+    scanner._detail_state.put(url, ('', '', ''), metadata={
+        'listing': False, 'titles': ['Software Engineer']})
+    assert scanner._title_from_detail_page(url, 'Fixture') == 'Software Engineer'

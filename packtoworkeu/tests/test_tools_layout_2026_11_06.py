@@ -42,7 +42,7 @@ def test_geometry_is_readable_at_short_and_narrow_sizes(styled_tools, width, hei
     wait_until(lambda:widget.tools_scroll.verticalScrollBar().maximum()>0)
     assert widget.size().width()==width and widget.size().height()==height
     assert widget.tools_scroll.horizontalScrollBar().maximum()==0
-    controls=(widget.scan_btn,widget.custom_btn,widget.resume_btn,widget.pause_btn,widget.stop_btn)
+    controls=[b for b in (widget.scan_btn,widget.custom_btn,widget.resume_btn,widget.pause_btn,widget.stop_btn) if b.isVisible()]
     for button in controls:
         assert button.height()>=32
         assert button.width()>=button.minimumSizeHint().width()

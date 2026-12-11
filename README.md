@@ -35,9 +35,9 @@ The two lists show the top 25 technical and soft skills **mentioned** in saved d
 | **Review unresolved descriptions** | Inspect a supported case where the listing was reconciled but some descriptions were thin or unavailable. Review does **not** start a scan. |
 | No recovery action | There is no eligible action to take. A successful scan does not need a retry. |
 
-**Read the counts separately.** A posting can be listed and saved without a readable description. A readable description may have been reused rather than freshly saved. “Unattempted” means no read was made; it does not mean blocked, expired, or no sponsorship. An HTTP refusal is not proof that the employer has no openings.
+**Read the counts separately.** A posting can be listed and saved without a readable description. A readable description may have been reused rather than freshly saved. “Unattempted” means no read was made; it does not mean blocked, expired, or no sponsorship. An HTTP refusal is not proof that the employer has no openings. Some transient failures already get a bounded automatic retry in the same run; if Workday still reports 429 or a verified access wall remains, the result stays partial instead of looping. Do not use bulk Retry immediately against the same unresolved limit or challenge.
 
-**Seeds:** Bundled defaults contain 99 ATS rows and 516 active Career rows (plus 48 comment rows). Existing installations use editable user copies. Manage them through Data Management and preserve customized files when updating.
+**Seeds:** Bundled defaults contain 99 ATS rows and 492 active Career rows (plus 48 comment rows). Existing installations use editable user copies. Manage them through Data Management and preserve customized files when updating.
 
 
 ## 📖 Contents
@@ -284,9 +284,8 @@ them yourself. Saving notes/status does **not** submit an application to an empl
 **Activity log** records status changes made in this session; it is not a permanent
 mailbox or a complete historical audit. Saved on is the original saved date,
 not an editable interview/follow-up calendar. Status and latest notes persist
-in SQLite. **Current limitation:** selecting a row starts the Notes input empty.
-Save replaces the stored latest note with that input, including an empty string.
-Re-enter an existing note before a status-only save if you want to keep it.
+in SQLite. Selecting a row loads its existing note. Save replaces it with the current
+input; clear the input deliberately if you want to remove the note.
 
 <img src="assets/applications_dashboard.png" alt="Applications: selected demo row, status and notes editor, Save, Cancel and session activity log" width="860">
 
@@ -429,11 +428,14 @@ To check a company you just edited, select it here instead of scanning every lis
 - **Resume** continues the original saved campaign, including its selected companies,
   source phases and reread policy. It does not add newly edited companies.
 - Start a new Custom Scan when you want a different selection or policy.
-- **If your internet connection drops mid-scan**, the scan now pauses by itself and
-  resumes when the connection returns (bounded waits; Stop always works). Companies
-  that an outage, DNS failure or timeout killed are *not* counted as done: the
-  end-of-scan retry pass and Resume offer them again automatically. Genuine
-  access walls stay settled and are never retried as if they were outages.
+- **If connectivity drops mid-scan**, Career scans have a bounded route wait.
+  ATS scans conservatively defer unstarted targets after DNS/no-route failures
+  across at least three hosts and two providers; already-running targets finish,
+  saved results are kept, and the automatic network retry sweep is deferred. ATS
+  does not probe for recovery or restart itself after this circuit trips. Check
+  your connection, then use **Retry incomplete** for the saved scope, including
+  partial listings. Resume for a stopped run excludes partial targets. Neither
+  mechanism repairs DNS, bypasses access walls or guarantees provider access.
 - **Resume also survives the app being closed or killed mid-scan.** Settled
   companies are recorded continuously, and a killed run's saved scan log is
   reconciled on Resume, so progress is not lost.
@@ -492,13 +494,20 @@ Job links that leave through a redirect (common on aggregator boards) are
 followed and read when the landing page provably shows the same job that was
 clicked; a redirect to a different job is still never read as that posting.
 
-**Cloudflare and similar verification limits.** PacktoWorkEU does not
-automatically solve or bypass Cloudflare challenges or other human-verification
-checks. A confirmed challenge means the page could not be read; it is not proof
-that the board has no vacancies. A plain HTTP 403 or 429 alone is not enough to
-identify a Cloudflare challenge. If no step is available for you to complete, or
-the page keeps looping, save/stop and resume later; `unverified_empty` remains
-an unverified result, not a verified empty listing.
+**Cloudflare and rate-limit recovery.** Where supported, PacktoWorkEU makes a
+bounded automatic recovery before marking a listing partial: Workable tries its
+official API routes and then one ordinary browser pass; a Bol.com connection
+reset on the official sitemap/JSON-LD fallback gets a small delayed probe budget;
+Workday shares a cooldown across tenants. Its ATS scanner retries a listing page
+up to twice, within a six-retry target budget; the Career scanner has a separate
+bounded retry budget of two per board. Both paths use conservative in-process
+pacing, which can slow scans; long provider-requested waits are deferred rather
+than retried early. A capped 2,000-result Career listing is traversed to a terminal
+page where possible; missing or duplicate posting identities remain incomplete.
+This is not a Cloudflare fix: the app never solves or bypasses human-verification checks. If a confirmed challenge persists, it stops and reports blocked/partial;
+a plain HTTP 403 or 429 alone is not proof of a Cloudflare challenge. Keep the
+partial result and inspect the Run Log instead of repeatedly relaunching scans.
+`unverified_empty` remains an unverified result, not a verified empty listing.
 
 ### Continue a saved Assisted batch
 
@@ -619,15 +628,15 @@ an uninstall; for deliberate irreversible account cleanup, after backups, run
 
 ### Known limitation: intermittent Cloudflare verification loops
 
-Cloudflare or similar anti-bot checks can appear unpredictably on some otherwise
-unrelated sites, including sites that worked on a previous visit. Sometimes the
-verification page repeats after **Continue after verification** or offers no
-step that can be completed. This is external site behavior; PacktoWorkEU does not
-solve or bypass these checks. Affected listings or job descriptions may remain
-unread and be reported as partial, `unverified_empty` or `Unknown`—that does not
-mean the site has no vacancies. If a challenge keeps looping, save/stop and try
-again later; in Assisted Ingestion, skip a stuck job-detail tab rather than
-repeating the same check indefinitely.
+Cloudflare or similar access checks can appear unpredictably, including on
+sites that worked on a previous visit. For supported routes, the scanner first
+tries bounded automatic recovery (for example, Workable's alternate official API
+route and one ordinary browser pass); it never solves or bypasses a human
+challenge. If verification remains unresolved, the target stays blocked/partial
+and the Run Log records the evidence. Keep that result and do not repeatedly
+relaunch scans against the same wall. In Assisted Ingestion, skip a stuck
+job-detail tab rather than repeating the same check indefinitely. A blocked or
+`unverified_empty` result is not proof that the site has no vacancies.
 
 **The Dashboard looks empty after a scan.** Click **Refresh**. If still empty,
 check the newest **Scan History** row — an `error` status, or failures in its
@@ -875,7 +884,7 @@ Cerca un titolo, ad esempio `Analyst` o `SDE`, oppure usa caratteri jolly (`*sal
 
 Annunci trovati, annunci salvati, descrizioni leggibili e descrizioni appena salvate sono conteggi diversi. Una lettura non tentata non indica un blocco né l’assenza di sponsorizzazione. Un rifiuto HTTP non dimostra che non ci siano posti disponibili.
 
-I file predefiniti contengono 99 righe ATS e 516 righe Career attive, più 48 righe di commento. Le installazioni esistenti usano copie modificabili: gestiscile da Gestione dati e conserva i file personalizzati durante gli aggiornamenti.
+I file predefiniti contengono 99 righe ATS e 492 righe Career attive, più 48 righe di commento. Le installazioni esistenti usano copie modificabili: gestiscile da Gestione dati e conserva i file personalizzati durante gli aggiornamenti.
 
 ## 📖 Indice
 
@@ -1127,10 +1136,8 @@ nessuna candidatura al datore di lavoro.
 **Rimuovi Selezionato** elimina la voce locale dopo conferma. Il **Registro
 attività** registra modifiche di stato della sessione corrente, non una cronologia
 permanente completa. La data è quella originale del salvataggio, non un calendario
-modificabile di colloqui o solleciti. Stato e ultime note restano in SQLite. **Limite attuale:** selezionare una riga
-lascia vuoto il campo Note. Salva sostituisce l’ultima nota anche con testo vuoto.
-Reinserisci la nota precedente prima di salvare solo uno stato se vuoi
-conservarla.
+modificabile di colloqui o solleciti. Stato e ultime note restano in SQLite. Selezionando una riga si carica la nota esistente. Salva la sostituisce
+con il testo inserito; svuota il campo solo se vuoi rimuovere la nota.
 
 <img src="assets/applications_dashboard_it.png" alt="Candidature: riga fittizia selezionata, editor di stato e note, Salva e registro della sessione" width="860">
 

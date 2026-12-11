@@ -126,6 +126,10 @@ def test_generic_next_uses_bounded_retry_transport(monkeypatch):
         if calls.count(u+'?page=2')==1:raise TimeoutError('transient read')
         return Response(links(6,8))
     monkeypatch.setattr(cs.urllib.request,'urlopen',fetch)
+    class FixtureOpener:
+        def open(self, req, timeout=None):
+            return fetch(req, timeout, cs.tls_context(req.full_url))
+    monkeypatch.setattr(cs.urllib.request, 'build_opener', lambda *_: FixtureOpener())
     jobs,note=cs.fetch_static_jobs(u,deadline=time.monotonic()+10)
     assert len(jobs)==7 and calls.count(u+'?page=2')==2
     assert note.complete is not True  # no independent count

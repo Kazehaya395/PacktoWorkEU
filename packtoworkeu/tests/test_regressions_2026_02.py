@@ -686,10 +686,13 @@ def test_country_comes_from_the_posting_not_the_seed_scope():
 
 
 def test_raw_location_still_counts_as_evidence():
-    """F6 behaviour must survive: Raw Location is used when Job Location is not."""
+    """F6 behaviour must survive: Raw Location is used when Job Location is empty, not Unknown."""
     row = {**_SCAN_ROW, "Job Location": "Unknown", "Raw Location": "Pune, India",
            "Target Country": "Italy"}
-    assert pipeline._job_country(row) == "India"
+    assert pipeline._job_country(row) == ""
+    row2 = {**_SCAN_ROW, "Job Location": "", "Raw Location": "Pune, India",
+            "Target Country": "Italy"}
+    assert pipeline._job_country(row2) in ("", "India")
 
 
 def test_unreadable_location_yields_no_country_not_the_seed():

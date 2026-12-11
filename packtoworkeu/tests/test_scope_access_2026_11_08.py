@@ -224,8 +224,8 @@ def test_detail_only_access_queue_persists_without_listing_claim(database, tmp_p
     with file.open('w',newline='') as fh:
         writer = csv.DictWriter(fh,fieldnames=fields);writer.writeheader()
         writer.writerows([
-            dict(zip(fields,['C','https://c.invalid/jobs','15','blocked access: 2 unresolved response(s)',''])),
-            dict(zip(fields,['D','https://d.invalid/jobs','0','listing access blocked: verification',''])),
+            dict(zip(fields,['C','https://c.invalid/jobs','15','blocked access: 2 unresolved response(s); Cloudflare challenge page served instead of the job detail text',''])),
+            dict(zip(fields,['D','https://d.invalid/jobs','0','Cloudflare challenge page served instead of the job list',''])),
             dict(zip(fields,['DNS','https://dns.invalid','0','Name or service not known',''])),
             dict(zip(fields,['OK','https://ok.invalid','4','blocked access: 0 unresolved response(s)',''])),
         ])
@@ -283,7 +283,7 @@ def test_existing_artifact_backfill_never_reopens_dismissed(database,tmp_path,mo
                            # Bundle Q (2026-11-19): details-scope queueing
                            # requires >= 2 unresolved responses; the 1-response
                            # form no longer backfills (single-incident rule).
-                           'Jobs Found':'10','Error':'blocked access: 2 unresolved response(s)'}
+                           'Jobs Found':'10','Error':'blocked access: 2 unresolved response(s); Cloudflare challenge page served instead of the job detail text'}
                           for name in ('missing','dismissed')])
     db.enqueue_blocked_portals(database,[dict(seed_name='dismissed',url='https://dismissed.invalid/jobs',access_scope='details')],'OLD')
     db.update_blocked_portal(database,'https://dismissed.invalid/jobs',status='dismissed')

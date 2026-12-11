@@ -138,6 +138,13 @@ stop pagination. Completion requires supported publisher totals or a reliable
 terminal state; repeated page links and interrupted traversal are incomplete.
 A missing posting in a partial listing does not establish expiration.
 
+Static HTML continuation links and redirects are restricted to the current
+listing origin. Cross-origin or unverified numbered continuations remain
+incomplete rather than being silently treated as a terminal page. Some legitimate
+cross-origin boards may therefore need a separately verified adapter or browser
+path; this restriction does not rewrite configured seed URLs. It applies to
+static continuation, not every request or redirect elsewhere in the app.
+
 ### Descriptions and persistence
 
 `scanning/career/published_detail.py` reads supported publisher state (Inertia,
@@ -190,13 +197,16 @@ download requires user consent; browser binaries are not bundled.
 Browser/database work belongs to the worker thread, not GUI callbacks.
 
 Human-verification steps are user-controlled. Cloudflare and similar challenges
-are not automatically solved or bypassed. A confirmed interstitial records an
-access limitation, not an empty board; a bare HTTP 403/429 is not sufficient to
-call it a confirmed Cloudflare challenge. An unresolved gate leaves the posting
-resumable and its unread description Unknown. Other eligible hosts can continue.
-Opening a site externally does not transfer browser clearance. `unverified_empty`
-is not evidence that a portal has no vacancies. Maintain exact portal and posting
-scope in saved checkpoints.
+are not automatically solved or bypassed. Where supported, Workable tries its
+official API routes and one ordinary browser pass; this can allow a normal
+JavaScript verification to finish, but does not solve a human challenge. A
+confirmed interstitial records an access limitation, not an empty board; a bare
+HTTP 403/429 is not sufficient to call it a confirmed Cloudflare challenge. An
+unresolved gate leaves the posting/listing blocked or partial and its unread
+description Unknown. Other eligible hosts can continue. Opening a site
+externally does not transfer browser clearance. `unverified_empty` is not
+evidence that a portal has no vacancies. Maintain exact portal and posting scope
+in saved checkpoints; do not create retry loops for a persistent wall.
 
 ## Evidence, geography and Insights
 
@@ -286,12 +296,28 @@ stored separately and do not need to be removed.
 
 Workday pagination advances offsets by raw page size while counting distinct
 posting paths. Duplicate paths are read once. Searches at the publisher's
-2,000-result boundary are probed for additional identities; an empty page or
-a verified out-of-range wrap after census reconciliation supplies a terminal
-boundary. Early repeated pages, missing counts, interrupted requests and page
-limits cannot produce a complete result. Already collected pages are retained
-after a transport interruption. `PACKTOWORKEU_WORKDAY_MAX_PAGES` bounds listing
-traversal (default 2,000 pages); description budgets remain separate.
+2,000-result boundary are probed for additional identities. An empty page can
+supply a terminal boundary. Duplicate or unidentified observations, repeated
+pages, missing counts, interrupted requests and page limits cannot produce a
+complete result; a wrapped page containing duplicates is conservatively partial. Already collected pages are retained
+after a transport interruption. Workday ATS and Career API traffic shares an in-process cooldown and admission
+gate across tenant hosts. By default, one request is in flight and request starts
+are spaced by at least 0.5 seconds; `PACKTOWORKEU_WORKDAY_MIN_INTERVAL_SEC`
+can set an interval from 0 to 10 seconds, and the existing
+`PACKTOWORKEU_HOST_CONCURRENCY` setting can change the gate limit. A long
+`Retry-After` is deferred rather than retried early or waited out indefinitely.
+This can slow scans and cannot guarantee access. After ATS request-level retries,
+the same listing offset is retried up to two times per page, with at most six
+cooldown retries per target and progressively longer cooldowns. Each
+page retry is one request rather than a fresh burst. If bounded recovery fails,
+already collected rows remain partial and the scan log retains the uncovered
+total. `PACKTOWORKEU_WORKDAY_MAX_PAGES` bounds listing traversal (default 2,000
+pages); description budgets remain separate. Career Workday traversal also
+uses this page cap, continues capped searches to an empty terminal page and
+reports duplicates, missing identities or an unreconciled census as incomplete.
+Career has a separate maximum of two listing cooldown retries per board. For Bol.com's Greenhouse fallback,
+transient transport failures on the official sitemap or JSON-LD read may use a
+capped delayed recovery probe; HTTP refusals and verification walls do not.
 
 Completion classification splits combined diagnostic records into individual
 messages before filtering activity notes. Missing description coverage therefore

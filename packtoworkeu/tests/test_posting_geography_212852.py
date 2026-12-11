@@ -15,7 +15,7 @@ def test_no_card_cross_contamination():
 
 def test_randstad_pager_and_province():
     base='https://www.randstad.be/nl/jobs/'
-    assert _static_next_page_url('<a href="/werknemers/jobs/page-2/">2</a>',base).endswith('/werknemers/jobs/page-2/')
+    assert _static_next_page_url('<a href="/nl/jobs/page-2/">2</a>',base).endswith('/nl/jobs/page-2/')
     assert not _static_next_page_url('<a href="https://other.test/jobs/page-2/">2</a>',base)
     assert confirmed_place('Halle, Vlaams-Brabant')=='Halle, Vlaams-Brabant, Belgium'
     assert confirmed_place('Halle')=='Halle'

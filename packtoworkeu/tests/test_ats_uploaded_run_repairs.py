@@ -3,6 +3,7 @@ import csv
 import io
 import threading
 import pytest
+from packtoworkeu.scanning.ats import ats_scanner as ascan
 from packtoworkeu.scanning.ats.ats_scanner import ATSScanner
 from packtoworkeu.scanning.ats.verified_routes import verified_target
 from packtoworkeu.application.scan_scope import retry_plan, save_plan
@@ -109,6 +110,48 @@ def test_bol_adapter_uses_only_id_verified_official_description(monkeypatch):
     row=s.scan_greenhouse(t)[0]
     assert row['Extraction Method']=='greenhouse_api+official_jsonld'
     assert 'Negotiate contracts' in s.get_captured_jd(row['Job URL'])
+
+
+def test_bol_sitemap_connection_reset_gets_one_delayed_recovery_probe(monkeypatch):
+    import json
+    s=ATSScanner()
+    t=target(name='Bol.com',url='https://job-boards.greenhouse.io/bolcomen',
+             board_slug='bolcomen',ats_type='greenhouse')
+    s._tls.evidence_scope=t['url']
+    job=dict(id=123,title='Buyer',
+             absolute_url='https://job-boards.greenhouse.io/bolcomen/jobs/123',
+             location={'name':'Utrecht'},content='x')
+    monkeypatch.setattr(s,'_get_json',lambda _url:{'jobs':[job]})
+    link='https://careers.bol.com/en/jobs/buyer/123/'
+    node={'@type':'JobPosting','title':'Buyer','identifier':{'value':123},
+          'description':'<p>'+'Negotiate contracts with suppliers. '*15+'</p>'}
+    calls=[]
+    def fetch(url,max_attempts=None):
+        calls.append((url,max_attempts))
+        if url.endswith('/sitemap.xml') and sum(u.endswith('/sitemap.xml') for u,_ in calls)==1:
+            raise ConnectionResetError('connection reset by peer')
+        if url.endswith('/sitemap.xml'):
+            return '<urlset><url><loc>'+link+'</loc></url></urlset>'
+        assert url==link
+        return '<script type="application/ld+json">'+json.dumps(node)+'</script>'
+    sleeps=[]
+    monkeypatch.setattr(s,'_fetch',fetch)
+    monkeypatch.setattr(ascan,'sleep_interruptible',
+                        lambda seconds,*a,**kw:(sleeps.append(seconds) or True))
+
+    row=s.scan_greenhouse(t)[0]
+
+    assert row['Extraction Method']=='greenhouse_api+official_jsonld'
+    assert 'Negotiate contracts' in s.get_captured_jd(row['Job URL'])
+    assert calls==[
+        ('https://careers.bol.com/sitemap.xml',None),
+        ('https://careers.bol.com/sitemap.xml',1),
+        (link,None),
+    ]
+    assert sleeps==[6.0]
+    assert 'recovery_probes=1' in s._detail_state.transport_summary(t['url'])
+    assert any('recovered after one delayed transport probe' in note
+               for note in s._target_notes)
 
 
 @pytest.mark.parametrize('extra,review',[

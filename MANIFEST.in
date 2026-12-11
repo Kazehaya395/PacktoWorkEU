@@ -1,15 +1,4 @@
-include README.md
-include PacktoWorkEU_codebase_guide.md
-include CHANGELOG.md
-include LICENSE
-include requirements.txt
-include PacktoWorkEU.spec
-include build_deb.sh
-include build_rpm.sh
-include build_exe.ps1
-include installer.iss
-recursive-include assets *.png *.ico
-recursive-include build_hooks *.py
+# Runtime data needed by installations built from the source distribution.
 recursive-include packtoworkeu/data *.json *.csv *.png *.ico
 recursive-include packtoworkeu/db *.sql
 recursive-include packtoworkeu/insights *.json *.csv

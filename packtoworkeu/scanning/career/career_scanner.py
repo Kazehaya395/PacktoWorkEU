@@ -3023,10 +3023,64 @@ def _static_is_navigation(absolute, title, has_card_heading):
     if p.path in ("", "/"):
         return True  # the homepage link, not a listing
     return bool(_STATIC_NONJOB_PATH_RE.search(p.path + ("?" + p.query if p.query else "")))
+def _static_sort_control(absolute, *listing_urls):
+    """Identify a sort-only variation of the current listing, not a vacancy.
+
+    Only suppress a link when its path and all non-sort query fields match a
+    known listing page and it actually carries a sort field. Job selectors and
+    job fragments always win over this navigation heuristic.
+    """
+    try:
+        candidate = urlsplit(absolute)
+        if re.search(r'(?i)(?:^|/)job[=/]', candidate.fragment):
+            return False
+        from packtoworkeu.core.job_identity import split_career_posting
+        if split_career_posting(absolute):
+            return False
+        params = parse_qsl(candidate.query, keep_blank_values=True)
+        identities = {'job', 'jobid', 'job_id', 'jid', 'gh_jid', 'req',
+                      'reqid', 'requisition', 'requisitionid',
+                      'career_job_req_id', 'posting', 'postingid',
+                      'externaljobid', 'postid', 'id', 'pid'}
+        if any(key.casefold() in identities and value.strip() for key, value in params):
+            return False
+        sort_keys = {'sort', 'sortby', 'sort_by', 'orderby', 'order_by', 'order', 'direction'}
+        if not any(key.casefold() in sort_keys for key, _ in params):
+            return False
+        remaining = sorted((key, value) for key, value in params if key.casefold() not in sort_keys)
+        for listing in listing_urls:
+            if not listing or not _same_static_origin(listing, absolute):
+                continue
+            base = urlsplit(listing)
+            if candidate.path.rstrip('/') != base.path.rstrip('/'):
+                continue
+            base_params = sorted((key, value) for key, value in parse_qsl(base.query, keep_blank_values=True)
+                                 if key.casefold() not in sort_keys)
+            if remaining == base_params:
+                return True
+    except (TypeError, ValueError):
+        return False
+    return False
+
+
 def _static_attr(attrs, name):
     m = re.search(r"\b%s\s*=\s*[\"']([^\"']*)[\"']" % name, attrs or "", re.I)
     return unescape(m.group(1)) if m else ""
-def _static_next_page_url(html, base_url):
+def _same_static_origin(base_url, candidate_url):
+    """Limit publisher-supplied continuation links to the current web origin."""
+    try:
+        a, b = urlsplit(base_url), urlsplit(candidate_url)
+        if a.scheme.lower() not in ('http', 'https') or b.scheme.lower() != a.scheme.lower():
+            return False
+        if not a.hostname or not b.hostname or b.username is not None or b.password is not None:
+            return False
+        default = 443 if a.scheme.lower() == 'https' else 80
+        return a.hostname.casefold() == b.hostname.casefold() and (a.port or default) == (b.port or default)
+    except ValueError:
+        return False
+
+
+def _static_next_page_url(html, base_url, on_rejected=None):
     """URL of the next page of a static board, or "" when there is none.
     Order: rel="next", then a load-more control recognised by its id/class/href,
     then visible text. Text matching is exact for next-page words, so a job
@@ -3048,12 +3102,21 @@ def _static_next_page_url(html, base_url):
         href = _static_attr(attrs, "href").strip()
         if not href or href.startswith(("#", "javascript:", "mailto:")):
             continue
+        absolute = urljoin(base_url, href)
+        blob = " ".join((_static_attr(attrs, "id"), _static_attr(attrs, "class"), href))
+        text = _static_strip_tags(inner).lower()
+        looks_like_next = ("next" in _static_attr(attrs, "rel").lower().split()
+                           or bool(re.search(r"show_more|load_more|loadmore|load-more", blob, re.I))
+                           or text == str(next_number) or text in _STATIC_NEXT_TEXT_EXACT
+                           or text.startswith(_STATIC_MORE_TEXT_PREFIX))
+        if not _same_static_origin(base_url, absolute):
+            if looks_like_next and on_rejected:
+                on_rejected('cross-origin static pagination link')
+            continue
         if not rel_next and "next" in _static_attr(attrs, "rel").lower().split():
             rel_next = href
-        blob = " ".join((_static_attr(attrs, "id"), _static_attr(attrs, "class"), href))
         if not more_struct and re.search(r"show_more|load_more|loadmore|load-more", blob, re.I):
             more_struct = href
-        text = _static_strip_tags(inner).lower()
         if text == str(next_number):
             candidate = urlparse(urljoin(base_url, href))
             candidate_number, candidate_root = _page_number_and_root(candidate.path)
@@ -3062,11 +3125,21 @@ def _static_next_page_url(html, base_url):
                     and candidate_number == next_number
                     and candidate_root.rstrip("/") == base_root.rstrip("/")):
                 numbered = href
+            elif candidate_number == next_number and candidate_root != base_root and on_rejected:
+                on_rejected('unverified static pagination path')
         if not more_text and (text in _STATIC_NEXT_TEXT_EXACT
                               or text.startswith(_STATIC_MORE_TEXT_PREFIX)):
             more_text = href
     found = rel_next or numbered or more_struct or more_text
     return urljoin(base_url, found) if found else ""
+class _StaticSameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """Reject a continuation redirect before urllib opens another origin."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _same_static_origin(req.full_url, newurl):
+            raise ValueError('cross-origin static pagination redirect rejected')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _static_fetch_html(url, timeout_sec, lang):
     try:
         req = urllib.request.Request(_ascii_request_url(url), headers={
@@ -3075,7 +3148,9 @@ def _static_fetch_html(url, timeout_sec, lang):
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": lang,
         })
-        with urllib.request.urlopen(req, timeout=timeout_sec, context=tls_context(url)) as resp:
+        opener = urllib.request.build_opener(
+            _StaticSameOriginRedirect(), urllib.request.HTTPSHandler(context=tls_context(url)))
+        with opener.open(req, timeout=timeout_sec) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             ikea_json = (urlparse(url).netloc == 'jobs.ikea.com' and urlparse(url).path == '/en/search-jobs/results' and 'application/json' in ctype)
             if "html" not in ctype and "xml" not in ctype and not ikea_json:
@@ -3246,7 +3321,7 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
             if '#job=' not in absolute.lower() and absolute.split('#')[0].rstrip('/') in {
                     seed_url.split('#')[0].rstrip('/'), page_url.split('#')[0].rstrip('/')}:
                 continue
-            if absolute in seen:
+            if absolute in seen or _static_sort_control(absolute, seed_url, page_url):
                 continue
             card_title, card_loc = _static_card_fields(inner_markup)
             _dot_title, _dot_location = dotlinkers_fields.get(absolute, ("", ""))
@@ -3284,8 +3359,11 @@ def fetch_static_jobs(seed_url, timeout_sec=8, min_jobs=None,
     _interrupted = ""
     _static_block = ""
     while _pages < _STATIC_MAX_PAGES:
-        _next = _static_next_page_url(_page_html, _page_url)
+        _rejected_next = []
+        _next = _static_next_page_url(_page_html, _page_url, _rejected_next.append)
         if not _next:
+            if _rejected_next:
+                _interrupted = _rejected_next[0]
             break
         if _next in _visited:
             _interrupted='next static page repeats an already visited URL'
@@ -5329,8 +5407,15 @@ class CareerPortalScanner:
             try:
                 req = urllib.request.Request(req_url, data=data, headers=headers,
                                              method="POST" if data is not None else "GET")
-                with urllib.request.urlopen(req, timeout=self.config.HTTP_TIMEOUT_SEC, context=tls_context(url)) as resp:
-                    raw = resp.read().decode("utf-8", "replace")
+                # Share provider admission and cooldown with the ATS Workday
+                # adapter; other providers keep their existing transport.
+                from contextlib import nullcontext
+                from packtoworkeu.scanning.ats import ats_scanner as _ats_workday
+                _wd = _ats_workday._is_workday_host(urlparse(url).netloc)
+                _slot = _ats_workday._workday_request_slot(self, url, attempt) if _wd else nullcontext()
+                with _slot:
+                    with urllib.request.urlopen(req, timeout=self.config.HTTP_TIMEOUT_SEC, context=tls_context(url)) as resp:
+                        raw = resp.read().decode("utf-8", "replace")
                 _block=challenge_reason(raw,subject='detail' if record_detail else 'listing')
                 if _block:
                     if record_detail:
@@ -5350,6 +5435,15 @@ class CareerPortalScanner:
                 # not repeat an authenticated/bot-blocked API request. Real
                 # transient 429/5xx responses retain the polite retry backoff.
                 if exc.code in (401, 403, 404, 410):
+                    raise
+                if exc.code == 429 and _ats_workday._is_workday_host(urlparse(url).netloc):
+                    retry_after = _ats_workday.ATSScanner._retry_after_seconds(exc)
+                    if retry_after is not None and retry_after > _ats_workday.HTTP_RETRY_AFTER_MAX_SEC:
+                        raise  # Defer; never retry before a longer provider request.
+                    last_exc = exc
+                    # The shared admission gate waits for the provider cooldown.
+                    if attempt < self.config.HTTP_RETRIES:
+                        continue
                     raise
                 last_exc = exc
             except Exception as exc:
@@ -5471,7 +5565,7 @@ class CareerPortalScanner:
                 aliases[identity] = cleaned
         if authoritative:
             from packtoworkeu.core.saved_details import remember_capture
-            remember_capture(self, url, text)
+            remember_capture(self, url, cleaned)
 
     def get_captured_jd(self, url):
         if not url:
@@ -10129,10 +10223,22 @@ class CareerPortalScanner:
         api = f"https://{host}/wday/cxs/{tenant}/{site}"
         jobs, seen, offset, total = [], set(), 0, None
         rate_waits = 0
-        while offset < 2000:
-            # Stop must land between pages, not after all 100 (2026-11-12).
+        terminal = False
+        identity_issues = False
+        listing_failure = ''
+        pages = 0
+        try:
+            max_pages = max(1, int(os.environ.get('PACKTOWORKEU_WORKDAY_MAX_PAGES', '2000')))
+        except ValueError:
+            max_pages = 2000
+        while pages < max_pages:
+            # A published count of 2000 can be a cap, not the board size.
+            # Continue capped searches to a real terminal page, bounded by
+            # max_pages and repeat detection, like the ATS adapter.
             if check_control(self.cancel_event, self.pause_event):
+                listing_failure = 'scan interrupted'
                 break
+            pages += 1
             try:
                 while True:
                     try:
@@ -10152,14 +10258,13 @@ class CareerPortalScanner:
                         if exc.code != 429 or rate_waits >= 2:
                             raise
                         rate_waits += 1
-                        try:
-                            wait = float(exc.headers.get("Retry-After")
-                                         if exc.headers else None)
-                        except (TypeError, ValueError):
-                            wait = 30.0
+                        from packtoworkeu.scanning.ats import ats_scanner as _ats_workday
+                        wait = _ats_workday.ATSScanner._retry_after_seconds(exc)
+                        if wait is not None and wait > _ats_workday.HTTP_RETRY_AFTER_MAX_SEC:
+                            raise  # Keep prior pages partial; do not retry early.
+                        wait = max(wait if wait is not None else 30.0, 5.0)
                         if not sleep_interruptible(
-                                min(max(wait, 5.0), 120.0),
-                                self.cancel_event, self.pause_event):
+                                wait, self.cancel_event, self.pause_event):
                             raise ScanCancelled()
             except ScanCancelled:
                 raise
@@ -10167,15 +10272,26 @@ class CareerPortalScanner:
                 if not jobs:
                     raise
                 return jobs, f"workday API: {len(jobs)}; listing incomplete: stopped ({type(exc).__name__})"
-            postings = data.get("jobPostings") or []
-            if total is None:
-                total = data.get("total") or 0
-            if not postings:
+            postings = data.get("jobPostings")
+            if not isinstance(postings, list):
+                listing_failure = 'missing or invalid jobPostings array'
                 break
+            if total is None:
+                reported_total = data.get("total")
+                if type(reported_total) is int and reported_total >= 0:
+                    total = reported_total
+            if not postings:
+                terminal = True
+                break
+            before = len(seen)
             for it in postings:
+                if not isinstance(it, dict):
+                    identity_issues = True
+                    continue
                 path = (it.get("externalPath") or "").strip()
                 title = (it.get("title") or "").strip()
                 if not path or not title or path in seen:
+                    identity_issues = True
                     continue
                 seen.add(path)
                 jobs.append({
@@ -10187,9 +10303,16 @@ class CareerPortalScanner:
                     "extraction_method": "workday_api",
                     "_workday_detail": api + path,
                 })
-            offset += 20
-            if total and len(seen) >= total:
+            # Workday offsets advance by actual returned rows, including
+            # duplicates; advancing by 20 would skip a short non-terminal page.
+            offset += len(postings)
+            if len(seen) == before:
+                listing_failure = 'repeated or unidentified listing page'
                 break
+            if total is not None and total < 2000 and offset >= total:
+                break
+        else:
+            listing_failure = 'page cap reached before terminal page'
         # JD text: one extra GET per job, budgeted. Without it every Workday
         # row reports Unknown for sponsorship (the list carries no JD).
         try:
@@ -10204,9 +10327,9 @@ class CareerPortalScanner:
         # exactly as the serial loop did.
         try:
             workers = max(1, min(8, int(os.environ.get(
-                "PACKTOWORKEU_WORKDAY_WORKERS", "6"))))
+                "PACKTOWORKEU_WORKDAY_WORKERS", "2"))))
         except ValueError:
-            workers = 6
+            workers = 2
 
         def _detail(job):
             """Fetch one detail payload; never mutates `job` (pool-safe)."""
@@ -10228,7 +10351,18 @@ class CareerPortalScanner:
                 job["location_hint"] = loc
 
         fetched = 0
-        pending = [job for job in jobs if job.get("_workday_detail")]
+        saved_reader = getattr(self, '_saved_jd_reader', None)
+        pending = []
+        for job in jobs:
+            if not job.get("_workday_detail"):
+                continue
+            if saved_reader is not None and job.get("location_hint"):
+                saved_row = saved_reader.read(job.get("job_url") or "")
+                if saved_row and len(str(saved_row.get("description") or "").strip()) >= 200:
+                    job["jd_text"] = _jd_plain(saved_row.get("description") or "")
+                    job["_saved_jd_captured_at"] = str(saved_row.get("jd_captured_at") or "")
+                    continue
+            pending.append(job)
         if workers <= 1 or len(pending) <= 1:
             for job in pending:
                 if fetched >= budget or check_control(
@@ -10280,8 +10414,13 @@ class CareerPortalScanner:
                 ex.shutdown(wait=not _abandon, cancel_futures=True)
         for job in jobs:
             job.pop("_workday_detail", None)
-        if total and len(seen) < total:
-            return jobs, f"workday API: {len(jobs)} of {total} ({fetched} with JD text); listing incomplete: offset cap or truncation"
+        if total is None or (total == 0 and seen):
+            return jobs, f"workday API: {len(jobs)} ({fetched} with JD text); listing incomplete: publisher total missing or inconsistent"
+        if listing_failure or identity_issues:
+            reason = listing_failure or 'duplicate or unidentified listing entries'
+            return jobs, f"workday API: {len(jobs)} of {total} ({fetched} with JD text); listing incomplete: {reason}"
+        if (total < 2000 and len(seen) != total) or (total >= 2000 and (not terminal or len(seen) < total)):
+            return jobs, f"workday API: {len(jobs)} of {total} ({fetched} with JD text); listing incomplete: publisher census not reconciled"
         return jobs, f"workday API: {len(jobs)} ({fetched} with JD text)"
     def _fetch_smartrecruiters_jobs(self, target_row):
         """SmartRecruiters public postings API (FIX W1-1c).
@@ -10863,7 +11002,16 @@ class CareerPortalScanner:
                     cats = it.get("categories") or {}
                     loc = cats.get("location") or cats.get("allLocations") or ""
                     if isinstance(loc, list): loc = ", ".join(loc)
-                    jobs.append({"job_title": it.get("text") or "", "job_url": it.get("hostedUrl") or "", "location_hint": str(loc), "card_context": " | ".join(filter(None, [cats.get("team"), cats.get("commitment"), it.get("workplaceType")])), "jd_text": _jd_plain(it.get("descriptionPlain") or it.get("description")), "listing_revision": observed_revision(it), "extraction_method": "lever_api"})
+                    _lv_parts = [
+                        _jd_plain(it.get("openingPlain") or it.get("descriptionPlain") or it.get("description") or ""),
+                        _jd_plain(it.get("descriptionBodyPlain") or it.get("descriptionBody") or ""),
+                    ]
+                    for _sec in (it.get("lists") or []):
+                        _lv_parts.append((_sec.get("text") or "").strip())
+                        _lv_parts.append(_jd_plain(_sec.get("content") or ""))
+                    _lv_parts.append(_jd_plain(it.get("additionalPlain") or it.get("additional") or ""))
+                    _lv_jd = "\n\n".join(dict.fromkeys(x.strip() for x in _lv_parts if x and x.strip()))
+                    jobs.append({"job_title": it.get("text") or "", "job_url": it.get("hostedUrl") or "", "location_hint": str(loc), "card_context": " | ".join(filter(None, [cats.get("team"), cats.get("commitment"), it.get("workplaceType")])), "jd_text": _lv_jd, "listing_revision": observed_revision(it), "extraction_method": "lever_api"})
             elif provider == "recruitee":
                 for it in data.get("offers") or []:
                     _rec_body = " ".join(p for p in (it.get("description") or "", it.get("requirements") or "") if p)
@@ -13253,7 +13401,12 @@ class CareerPortalScanner:
                 self._title_rescue_used += 1
                 self._title_rescue_by_company[key] = self._title_rescue_by_company.get(key,0)+1
             self._fetch_jd_text(url,allow_browser=False,need_metadata=True)
-        cands = (self._detail_state.get_metadata(url) or {}).get('titles',[])
+        metadata = self._detail_state.get_metadata(url) or {}
+        # A role-like heading from a listing is not evidence for this posting.
+        # The cached HTML classifier already marked this response as a listing.
+        if metadata.get('listing'):
+            return ''
+        cands = metadata.get('titles', [])
         for cand in cands:
             text = re.sub(r"\s+", " ", unescape(
                 re.sub(r"(?s)<[^>]+>", " ", cand))).strip()
@@ -14303,8 +14456,15 @@ class CareerPortalScanner:
         last_exc = None
         for attempt in range(2):
             try:
-                with urllib.request.urlopen(req, timeout=12, context=tls_context(url)) as resp:
-                    text = resp.read().decode("utf-8", "replace")
+                from contextlib import nullcontext
+                from packtoworkeu.scanning.ats import ats_scanner as _ats_workday
+                is_workday = _ats_workday._is_workday_host(urlparse(url).netloc)
+                slot = (_ats_workday._workday_request_slot(self, url, attempt + 1,
+                                                           defer_cooldown=True)
+                        if is_workday else nullcontext())
+                with slot:
+                    with urllib.request.urlopen(req, timeout=12, context=tls_context(url)) as resp:
+                        text = resp.read().decode("utf-8", "replace")
                 reason = challenge_reason(text, subject='detail')
                 if reason:
                     raise BlockedResponseError(reason, **response_metadata(text, status=getattr(resp, "status", 0)))

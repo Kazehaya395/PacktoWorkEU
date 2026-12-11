@@ -1,0 +1,325 @@
+.................s..........s.......................ssss.sss..ssssss.... [  2%]
+...ssss................................................................. [  4%]
+......................................................ssss.............. [  7%]
+......sssssssss.....................................ssssssssss.s....ssss [  9%]
+sssss..ss..s............................................................ [ 11%]
+........................................................................ [ 14%]
+.......ss............................................................... [ 16%]
+...............................................................s........ [ 19%]
+F.......................................s..........ssssss......ssssss... [ 21%]
+........................................ss..............s.....s......... [ 23%]
+.................................s...................s.................. [ 26%]
+........................................................................ [ 28%]
+..........s............................................sssssss.......... [ 31%]
+.................................................sssssssssss......ssssss [ 33%]
+sssssssssssssssss....................................................... [ 35%]
+...ss...s............................................................... [ 38%]
+........................................................................ [ 40%]
+...............................................ssss..................... [ 42%]
+....ss.................................................................. [ 45%]
+.......................................................................s [ 47%]
+ssssss.................................................................. [ 50%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 57%]
+........................................................................ [ 59%]
+........................................................................ [ 62%]
+.................................................................ssss.ss [ 64%]
+.....s..s.................s............................................. [ 66%]
+..........FF.F..F.........................F..F.F........................ [ 69%]
+.................................................................sssssss [ 71%]
+............s......................s.................................... [ 74%]
+........................................F........................FF..... [ 76%]
+.......ssssss.........................................s................. [ 78%]
+........................................................................ [ 81%]
+........................................................................ [ 83%]
+................................F...F................................... [ 85%]
+................................................s....................... [ 88%]
+..sss.............sssss......ss........ssssss.............sssssssssss... [ 90%]
+........................................................................ [ 93%]
+.....FF.....F........................................................... [ 95%]
+....................................................F.FFFFFFFF.......... [ 97%]
+.......................................F...F.F..................         [100%]
+=================================== FAILURES ===================================
+E   ModuleNotFoundError: No module named 'PyInstaller'
+/home/hamliee/Media/My_codes/PacktoWorkEU/build_hooks/hook-playwright.py:6: ModuleNotFoundError: No module named 'PyInstaller'
+E   AssertionError: assert 1 == 0
+     +  where 1 = <function self_check at 0x7fa8754f1080>(try_browser=False)
+     +    where <function self_check at 0x7fa8754f1080> = <module 'packtoworkeu.main' from '/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/main.py'>.self_check
+----------------------------- Captured stdout call -----------------------------
+Runtime integrity FAILED: packtoworkeu.application.scan_scope: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.i18n: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.insights.terms: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.ats.ats_scanner: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.career.career_scanner: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.pipeline: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.ui.tabs.insights: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.ui.tabs.tools: source differs from build manifest
+Runtime module integrity failed; refusing payload validation
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_playwright_health.py:75: AssertionError: assert 1 == 0
+E   assert 1 == 0
+     +  where 1 = SystemExit(1).code
+     +    where SystemExit(1) = <ExceptionInfo SystemExit(1) tblen=2>.value
+----------------------------- Captured stdout call -----------------------------
+Runtime integrity FAILED: packtoworkeu.application.scan_scope: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.i18n: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.insights.terms: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.ats.ats_scanner: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.career.career_scanner: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.scanning.pipeline: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.ui.tabs.insights: source differs from build manifest
+Runtime integrity FAILED: packtoworkeu.ui.tabs.tools: source differs from build manifest
+Runtime module integrity failed; refusing payload validation
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_playwright_health.py:84: assert 1 == 0
+E   assert 0 == 1
+     +  where 0 = len([])
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_post_delivery_2026_10_24.py:111: assert 0 == 1
+E   assert 0 == 1
+     +  where 0 = len([])
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_post_delivery_2026_10_24.py:111: assert 0 == 1
+E   urllib.error.HTTPError: HTTP Error 403: Forbidden
+
+During handling of the above exception, another exception occurred:
+E   RuntimeError: blocked access: Cloudflare challenge page served instead of the job detail text; no job description could be read
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/scanning/ats/ats_scanner.py:2297: RuntimeError: blocked access: Cloudflare challenge page served instead of the job detail text; no job description could be read
+E   assert 0 == 1
+     +  where 0 = len([])
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_post_delivery_2026_10_24.py:303: assert 0 == 1
+E   assert False
+     +  where False = <built-in method endswith of str object at 0xa47de8>('/werknemers/jobs/page-2/')
+     +    where <built-in method endswith of str object at 0xa47de8> = ''.endswith
+     +      where '' = _static_next_page_url('<a href="/werknemers/jobs/page-2/">2</a>', 'https://www.randstad.be/nl/jobs/')
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_posting_geography_212852.py:18: assert False
+E   AssertionError: assert '' == 'India'
+      
+      - India
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_regressions_2026_02.py:692: AssertionError: assert '' == 'India'
+E   AssertionError: assert ('completed' == 'partial'
+      
+      - partial
+      + completed)
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_responsiveness_2026_10_24.py:94: AssertionError: assert ('completed' == 'partial'
+E   AssertionError: assert ('completed' == 'partial'
+      
+      - partial
+      + completed)
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_responsiveness_2026_10_24.py:94: AssertionError: assert ('completed' == 'partial'
+E   AssertionError: assert 0 == 1
+     +  where 0 = len([])
+     +    where [] = <function blocked_portals_from_summary at 0x7fa87fbd6f20>({'artifacts': {'career': {'scan_log': '/tmp/pytest-of-hamliee/pytest-2/test_detail_only_access_queue_0/log.csv'}}})
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_scope_access_2026_11_08.py:233: AssertionError: assert 0 == 1
+E   AssertionError: assert 0 == 1
+     +  where 0 = <function backfill_recent_access_issues at 0x7fa87fbd7100>(PosixPath('/tmp/pytest-of-hamliee/pytest-2/test_existing_artifact_backfil0/scope.db'))
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_scope_access_2026_11_08.py:291: AssertionError: assert 0 == 1
+E   assert not True
+     +  where True = stop_grace_exceeded()
+     +    where stop_grace_exceeded = <packtoworkeu.application.scan_coordinator.ScanCoordinator(0x31d94050) at 0x7fa85eea8680>.stop_grace_exceeded
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_stop_bounded_2026_11_17.py:42: assert not True
+E   AssertionError: assert 0.0 == 75.0
+     +  where 0.0 = <function ScanCoordinator.stop_grace_sec at 0x7fa87938ef20>()
+     +    where <function ScanCoordinator.stop_grace_sec at 0x7fa87938ef20> = <class 'packtoworkeu.application.scan_coordinator.ScanCoordinator'>.stop_grace_sec
+     +      where <class 'packtoworkeu.application.scan_coordinator.ScanCoordinator'> = sc_mod.ScanCoordinator
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_stop_bounded_2026_11_17.py:57: AssertionError: assert 0.0 == 75.0
+E   assert 'stop_grace_exceeded' in '"""PacktoWorkEU main window (PySide6 restart).\n\nReplaces the Tkinter-era monolith.  Each tab is an independent QWid...: BLE001\n            logger.exception(\n                "Failed to determine whether this is the first run: %s", exc)'
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_stop_bounded_2026_11_17.py:159: assert 'stop_grace_exceeded' in '"""PacktoWorkEU main window (PySide6 restart).\n\nReplaces the Tkinter-era monolith.  Each tab is an independent QWid...: BLE001\n            logger.exception(\n                "Failed to determine whether this is the first run: %s", exc)'
+E   AssertionError: assert 'Riprendi sca...ne interrotta' == 'Riprendi'
+      
+      - Riprendi
+      + Riprendi scansione interrotta
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_i18n.py:45: AssertionError: assert 'Riprendi sca...ne interrotta' == 'Riprendi'
+E   assert 214 < 0
+     +  where 214 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa8748a9740>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa8748a9740> = PySide6.QtCore.QRect(108, 57, 107, 32).right
+     +      where PySide6.QtCore.QRect(108, 57, 107, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875471ac0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875471ac0> = <PySide6.QtWidgets.QPushButton(0x2d4b9430) at 0x7fa875471ac0>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa875471240>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa875471240> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8748a9fc0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8748a9fc0> = <PySide6.QtWidgets.QPushButton(0x30d1dd80) at 0x7fa8748a9fc0>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 214 < 0
+E   assert 214 < 0
+     +  where 214 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa87487df00>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa87487df00> = PySide6.QtCore.QRect(108, 72, 107, 32).right
+     +      where PySide6.QtCore.QRect(108, 72, 107, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875478080>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875478080> = <PySide6.QtWidgets.QPushButton(0x2e968bc0) at 0x7fa875478080>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa87487dfc0>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa87487dfc0> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875470180>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875470180> = <PySide6.QtWidgets.QPushButton(0x2fce9960) at 0x7fa875470180>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 214 < 0
+E   assert 314 < 0
+     +  where 314 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa87489ab80>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa87489ab80> = PySide6.QtCore.QRect(134, 72, 181, 32).right
+     +      where PySide6.QtCore.QRect(134, 72, 181, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa85da55100>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa85da55100> = <PySide6.QtWidgets.QPushButton(0x2ed8cbe0) at 0x7fa85da55100>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa87489b040>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa87489b040> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa874888ec0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa874888ec0> = <PySide6.QtWidgets.QPushButton(0x2ed4fa10) at 0x7fa874888ec0>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 314 < 0
+E   assert 314 < 0
+     +  where 314 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa85e9cd200>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa85e9cd200> = PySide6.QtCore.QRect(134, 87, 181, 32).right
+     +      where PySide6.QtCore.QRect(134, 87, 181, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8754704c0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8754704c0> = <PySide6.QtWidgets.QPushButton(0x2d8e6b00) at 0x7fa8754704c0>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa875c53740>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa875c53740> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875470c40>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875470c40> = <PySide6.QtWidgets.QPushButton(0x2e4bc2c0) at 0x7fa875470c40>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 314 < 0
+E   assert 214 < 0
+     +  where 214 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753f6680>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753f6680> = PySide6.QtCore.QRect(108, 57, 107, 32).right
+     +      where PySide6.QtCore.QRect(108, 57, 107, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753f64c0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753f64c0> = <PySide6.QtWidgets.QPushButton(0x2e4bc2c0) at 0x7fa8753f64c0>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753f4180>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753f4180> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753f6bc0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753f6bc0> = <PySide6.QtWidgets.QPushButton(0x2d8e6b00) at 0x7fa8753f6bc0>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 214 < 0
+E   assert 214 < 0
+     +  where 214 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753ff840>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753ff840> = PySide6.QtCore.QRect(108, 72, 107, 32).right
+     +      where PySide6.QtCore.QRect(108, 72, 107, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753fe340>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753fe340> = <PySide6.QtWidgets.QPushButton(0x2e94d170) at 0x7fa8753fe340>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753ff780>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753ff780> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753fda00>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa8753fda00> = <PySide6.QtWidgets.QPushButton(0x2d5cbd50) at 0x7fa8753fda00>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 214 < 0
+E   assert 314 < 0
+     +  where 314 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753fd040>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa8753fd040> = PySide6.QtCore.QRect(134, 72, 181, 32).right
+     +      where PySide6.QtCore.QRect(134, 72, 181, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875401440>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875401440> = <PySide6.QtWidgets.QPushButton(0x2e570ca0) at 0x7fa875401440>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753fd600>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa8753fd600> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875401cc0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa875401cc0> = <PySide6.QtWidgets.QPushButton(0x2d5cbd50) at 0x7fa875401cc0>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 314 < 0
+E   assert 314 < 0
+     +  where 314 = <built-in method right of PySide6.QtCore.QRect object at 0x7fa85ee65480>()
+     +    where <built-in method right of PySide6.QtCore.QRect object at 0x7fa85ee65480> = PySide6.QtCore.QRect(134, 87, 181, 32).right
+     +      where PySide6.QtCore.QRect(134, 87, 181, 32) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa849d8ea40>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa849d8ea40> = <PySide6.QtWidgets.QPushButton(0x2d5cbd50) at 0x7fa849d8ea40>.geometry
+     +  and   0 = <built-in method left of PySide6.QtCore.QRect object at 0x7fa85ee65340>()
+     +    where <built-in method left of PySide6.QtCore.QRect object at 0x7fa85ee65340> = PySide6.QtCore.QRect(0, 0, 640, 480).left
+     +      where PySide6.QtCore.QRect(0, 0, 640, 480) = <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa87487e0c0>()
+     +        where <built-in method geometry of PySide6.QtWidgets.QPushButton object at 0x7fa87487e0c0> = <PySide6.QtWidgets.QPushButton(0x2e570ca0) at 0x7fa87487e0c0>.geometry
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_tools_layout_2026_11_06.py:50: assert 314 < 0
+E   AssertionError: assert 'blocked access: 1 unresolved response(s)' in ''
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_workday_detail_coverage_2026_12_09.py:38: AssertionError: assert 'blocked access: 1 unresolved response(s)' in ''
+E   assert [4, 1.3518596...24000701, ...] == [4]
+      
+      Left contains 61375 more items, first extra item: 1.3518596700014314
+      Use -v to get more diff
+----------------------------- Captured stdout call -----------------------------
+Workday HTTP 429; waiting 4s before bounded retry 2/3.
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_workday_throttle_repairs.py:76: assert [4, 1.3518596...24000701, ...] == [4]
+E   assert [12.0, 1.6493...10044737, ...] == [12.0, 24.0]
+      
+      At index 1 diff: 1.6493309130019043 != 24.0
+      Left contains 164982 more items, first extra item: 1.64930310100317
+      Use -v to get more diff
+----------------------------- Captured stdout call -----------------------------
+Workday HTTP 429; waiting 12s before bounded retry 2/3.
+Workday HTTP 429; waiting 24s before bounded retry 3/3.
+/home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/tests/test_workday_throttle_repairs.py:120: assert [12.0, 1.6493...10044737, ...] == [12.0, 24.0]
+=============================== warnings summary ===============================
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:955: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_tot.setTextAlignment(int(Qt.AlignCenter))
+
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:958: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_vy.setTextAlignment(int(Qt.AlignCenter))
+
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:962: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_vn.setTextAlignment(int(Qt.AlignCenter))
+
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:966: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_vu.setTextAlignment(int(Qt.AlignCenter))
+
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:970: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_ry.setTextAlignment(int(Qt.AlignCenter))
+
+packtoworkeu/tests/test_handoff_contract_2026_10_24.py: 1 warning
+packtoworkeu/tests/test_insights_bar_filters_2026_10_28.py: 29 warnings
+packtoworkeu/tests/test_insights_dashboard_2026_10_27.py: 4 warnings
+packtoworkeu/tests/test_insights_skill_context_ui.py: 4 warnings
+  /home/hamliee/Media/My_codes/PacktoWorkEU/packtoworkeu/ui/tabs/insights.py:974: DeprecationWarning: Function: 'QTableWidgetItem.setTextAlignment(int alignment)' is marked as deprecated, please check the documentation for more information.
+    item_rn.setTextAlignment(int(Qt.AlignCenter))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED packtoworkeu/tests/test_browser_policy_and_uninstall.py::test_freezer_hook_excludes_hermetic_browser_data_and_binaries
+FAILED packtoworkeu/tests/test_playwright_health.py::test_main_exposes_self_check_and_it_passes
+FAILED packtoworkeu/tests/test_playwright_health.py::test_main_routes_the_self_check_flag
+FAILED packtoworkeu/tests/test_post_delivery_2026_10_24.py::test_actual_regular_transport_enrichment_pipeline_queue[False-blocked-partial-1]
+FAILED packtoworkeu/tests/test_post_delivery_2026_10_24.py::test_actual_regular_transport_enrichment_pipeline_queue[True-blocked-partial-1]
+FAILED packtoworkeu/tests/test_post_delivery_2026_10_24.py::test_ats_real_fetch_block_record_survives_swallowed_provider_detail
+FAILED packtoworkeu/tests/test_post_delivery_2026_10_24.py::test_actual_workday_nested_http_failure_to_ats_pipeline_queue
+FAILED packtoworkeu/tests/test_posting_geography_212852.py::test_randstad_pager_and_province
+FAILED packtoworkeu/tests/test_regressions_2026_02.py::test_raw_location_still_counts_as_evidence
+FAILED packtoworkeu/tests/test_responsiveness_2026_10_24.py::test_real_http_pipeline_full_window_notice_does_not_wait_for_hidden_reads[blocked-10-1]
+FAILED packtoworkeu/tests/test_responsiveness_2026_10_24.py::test_real_http_pipeline_full_window_notice_does_not_wait_for_hidden_reads[listingwall-0-1]
+FAILED packtoworkeu/tests/test_scope_access_2026_11_08.py::test_detail_only_access_queue_persists_without_listing_claim
+FAILED packtoworkeu/tests/test_scope_access_2026_11_08.py::test_existing_artifact_backfill_never_reopens_dismissed
+FAILED packtoworkeu/tests/test_stop_bounded_2026_11_17.py::test_coordinator_tracks_stop_and_grace
+FAILED packtoworkeu/tests/test_stop_bounded_2026_11_17.py::test_stop_grace_default_and_env_override
+FAILED packtoworkeu/tests/test_stop_bounded_2026_11_17.py::test_close_event_force_close_source_pins
+FAILED packtoworkeu/tests/test_tools_i18n.py::test_pause_resume_and_tooltips_follow_language
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[9-en-1366-620]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[9-en-900-520]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[9-it-1366-620]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[9-it-900-520]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[12-en-1366-620]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[12-en-900-520]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[12-it-1366-620]
+FAILED packtoworkeu/tests/test_tools_layout_2026_11_06.py::test_geometry_is_readable_at_short_and_narrow_sizes[12-it-900-520]
+FAILED packtoworkeu/tests/test_workday_detail_coverage_2026_12_09.py::test_workday_wall_counts_as_attempted_posting_not_unattempted
+FAILED packtoworkeu/tests/test_workday_throttle_repairs.py::test_post_json_retries_429_honors_retry_after_and_replays_same_body
+FAILED packtoworkeu/tests/test_workday_throttle_repairs.py::test_workday_bare_429_uses_slower_bounded_backoff
+28 failed, 2800 passed, 188 skipped, 228 warnings in 167.41s (0:02:47)

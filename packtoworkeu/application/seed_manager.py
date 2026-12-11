@@ -113,10 +113,8 @@ def _row_key(row: dict) -> tuple:
             (row.get("careers_url") or "").casefold())
 
 
-# Bump this string whenever the shipped seeds are replaced wholesale.
-# On the next scan, each user copy is backed up and the bundled rows are
-# applied over it once (see _sync_to_revision). Rows you added yourself,
-# whose names are not in the bundled seed, are kept.
+# Revision sync appends distinct bundled entries without replacing user rows.
+# Existing copies are backed up before a revision sync.
 SEED_REVISION = "2026-10-19-r4"
 # Curated one-row fixes are tracked separately from wholesale seed revisions.
 # Bumping this re-runs exact-value repairs for existing user copies without
@@ -125,12 +123,9 @@ SEED_REPAIR_REVISION = "2026-11-30-r1"
 
 
 def _sync_to_revision(log_fn=print) -> dict:
-    """One-time replacement of bundled rows in the user copies.
+    """Back up the user copies and append missing bundled routes once.
 
-    merge_bundled_seeds() only appends missing rows, so a company whose URL
-    changed in the shipped seed (Moss: Personio -> Ashby) kept its old URL on
-    every existing install. This applies the new bundled row over any user row
-    with the same name, keeps user-only rows, and backs up the old file first.
+    Existing rows, including URLs and custom metadata, are never replaced.
     """
     marker = SEEDS_DIR / ".seed_revision"
     try:
@@ -154,32 +149,17 @@ def _sync_to_revision(log_fn=print) -> dict:
         register_artifacts(backup / user.name)
         register_empty_directory(backup.parent)
         bundled_list = [r for r in b["rows"] if not is_comment_row(r) and r.get("name")]
-        name_counts = {}
-        for r in bundled_list:
-            k = (r.get("name") or "").casefold()
-            name_counts[k] = name_counts.get(k, 0) + 1
+        # Never replace a user's existing row (including its URL) during an
+        # automatic revision sync. Keep distinct routes as separate entries.
         used, merged, replaced = set(), [], 0
         for r in u["rows"]:
+            merged.append(r)
             if is_comment_row(r) or not r.get("name"):
-                merged.append(r)
                 continue
-            name_key = r["name"].casefold()
-            exact = [i for i, br in enumerate(bundled_list)
-                     if i not in used and _row_key(br) == _row_key(r)]
-            if exact:
-                idx = exact[0]
-            elif name_counts.get(name_key) == 1:
-                # Same company, URL moved in the shipped seed (e.g. Moss).
-                idx = next((i for i, br in enumerate(bundled_list)
-                            if i not in used and br["name"].casefold() == name_key), None)
-            else:
-                idx = None
-            if idx is None:
-                merged.append(r)  # user-only row (or ambiguous name): keep
-                continue
-            used.add(idx)
-            merged.append(dict(bundled_list[idx]))
-            replaced += 1
+            exact = next((i for i, br in enumerate(bundled_list)
+                          if i not in used and _row_key(br) == _row_key(r)), None)
+            if exact is not None:
+                used.add(exact)
         added = [br for i, br in enumerate(bundled_list) if i not in used]
         merged.extend(added)
         cols = list(u["columns"])
@@ -205,10 +185,8 @@ def merge_bundled_seeds(log_fn=print) -> dict:
 
     This appends any bundled rows that are missing from the user copy
     (matched by name + careers_url). Existing / user-added rows are never
-    modified or removed -- except for curated ``_SEED_REPAIRS``, which fix
-    shipped rows that were wrong from the start (e.g. a recruiter scoped
-    to the wrong country). Repairs only apply when the user's row still
-    carries the exact old value, so a deliberate user edit is never clobbered.
+    modified or removed -- except for curated non-URL ``_SEED_REPAIRS``.
+    URL-changing repairs are skipped entirely to preserve configured routes.
     Returns {"ats": N, "career": N} = rows added + rows repaired.
     """
     ensure_user_seeds()
@@ -365,6 +343,10 @@ def _apply_repairs_to_rows(label: str, rows: list, log_fn=print) -> int:
                     != url.casefold()):
                 continue
             for old, new in transitions:
+                # URL-changing transitions may also change provider/slug; skip
+                # the entire transition rather than create an inconsistent row.
+                if "careers_url" in new and new["careers_url"] != row.get("careers_url"):
+                    continue
                 if all((row.get(col) or "") == val for col, val in old.items()):
                     row.update(new)
                     n += 1
@@ -400,38 +382,37 @@ def read_seed_rows(path: Path) -> dict:
     """
     if not path.exists():
         return {"columns": list(SEED_COLUMNS), "rows": [], "migrated": []}
-    # Comment lines are kept VERBATIM (including the trailing comma padding
-    # the CSV writer gave them) so that read -> write reproduces the file
-    # byte for byte. The seed is a file the user keeps format-stable.
-    with path.open(encoding="utf-8-sig", newline="") as _cfh:
-        raw_comments = [
-            ln.rstrip("\r\n")
-            for ln in _cfh.read().splitlines()
-            if ln.lstrip().startswith("#")
-        ]
+    # Match each CSV record to its own physical lines. Quoted comment names
+    # are valid CSV too; matching only lines beginning with # loses them.
     with path.open(encoding="utf-8-sig", newline="") as fh:
-        reader = csv.DictReader(fh)
-        headers = [(h or "").strip() for h in (reader.fieldnames or [])]
-        rows, migrated = [], []
-        for raw in reader:
-            row = {h: (raw.get(h) or "").strip() for h in headers}
-            for old, new in LEGACY_COLUMNS.items():
-                if row.get(old) and not row.get(new):
-                    row[new] = row.pop(old)
-                    migrated.append(f"{old} -> {new}")
-                else:
-                    row.pop(old, None)
-            for col in SEED_COLUMNS:
-                row.setdefault(col, "")
-            if is_comment_row(row) and raw_comments:
-                row["__raw__"] = raw_comments.pop(0)
-            rows.append(row)
-        headers = [h for h in headers if h not in LEGACY_COLUMNS]
+        text = fh.read()
+    import io
+    physical_lines = text.splitlines(keepends=True)
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    headers = [(h or "").strip() for h in (reader.fieldnames or [])]
+    rows, migrated = [], []
+    previous_line = reader.line_num
+    for raw in reader:
+        record_lines = physical_lines[previous_line:reader.line_num]
+        previous_line = reader.line_num
+        row = {h: (raw.get(h) or "").strip() for h in headers}
         for old, new in LEGACY_COLUMNS.items():
-            if new not in headers and any(r.get(new) for r in rows):
-                headers.append(new)
-        return {"columns": headers, "rows": rows,
-                "migrated": sorted(set(migrated))}
+            if row.get(old) and not row.get(new):
+                row[new] = row.pop(old)
+                migrated.append(f"{old} -> {new}")
+            else:
+                row.pop(old, None)
+        for col in SEED_COLUMNS:
+            row.setdefault(col, "")
+        if is_comment_row(row):
+            row["__raw__"] = "".join(record_lines).rstrip("\r\n")
+        rows.append(row)
+    headers = [h for h in headers if h not in LEGACY_COLUMNS]
+    for old, new in LEGACY_COLUMNS.items():
+        if new not in headers and any(r.get(new) for r in rows):
+            headers.append(new)
+    return {"columns": headers, "rows": rows,
+            "migrated": sorted(set(migrated))}
 
 
 def is_comment_row(row) -> bool:

@@ -3439,18 +3439,22 @@ def blocked_portals_from_errors_csv(csv_path, phase: str = "", yields=None, incl
                     jobs = yields.get(key) if yields else None
                 combined = message + ' | ' + diagnostics
                 listing_blocked = _is_block_message(combined, jobs)
-                _blocked_m = re.search(r'blocked access:\s*(\d+)\s+unresolved', combined, re.I)
-                # Bundle Q (2026-11-19): a single walled response on an
-                # otherwise-reading portal is an incident, not a
-                # human-verification queue entry (Airbus, run
-                # 20261119T114259: 1 Cloudflare detail out of 119
-                # postings queued the whole tenant). Require >= 2
-                # unresolved responses with a confirmed wall.
+                # Match a count and confirmed wall in the SAME summary segment.
+                # Separate Error and Diagnostics may both contain summaries.
+                detail_evidence = ''
+                for segment in combined.split('|'):
+                    match = re.search(r'blocked access:\s*(\d+)\s+unresolved response\(s\)\s*;[^|]*', segment, re.I)
+                    if match and int(match.group(1)) >= 2 and _detail_summary_is_wall(match.group(0)):
+                        detail_evidence = match.group(0).strip()
+                        break
                 detail_blocked = bool(include_detail_issues and jobs is not None and jobs > 0
-                                      and _blocked_m and int(_blocked_m.group(1)) >= 2
-                                      and _detail_summary_is_wall(message or combined))
+                                      and detail_evidence)
                 if key and (listing_blocked or detail_blocked):
                     _reason = message or diagnostics
+                    # Preserve the evidence if it was in Diagnostics while
+                    # the Error field described a separate listing failure.
+                    if detail_blocked and detail_evidence not in _reason:
+                        _reason = (_reason + ' | ' + detail_evidence).strip(' |')
                     _note = _queue_evidence_note(combined)
                     if _note and _note not in _reason:
                         _reason = (_reason + ' | ' + _note).strip(' |')

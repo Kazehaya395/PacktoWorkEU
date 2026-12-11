@@ -25,7 +25,9 @@ def test_jobposting_text_splits_single_paragraph_description():
 
 
 def _scanner(detail_calls):
-    s = ATSScanner.__new__(ATSScanner)
+    # Exercise the initialized scanner: the production path requires its
+    # control events, detail state and evidence bookkeeping.
+    s = ATSScanner(skip_preflight=True)
     s.run_id = "T"
     s._post_json = lambda api, body: {"total": 2, "jobPostings": [
         {"title": "A", "externalPath": "/job/x/A_R1", "locationsText": "10 Locations",

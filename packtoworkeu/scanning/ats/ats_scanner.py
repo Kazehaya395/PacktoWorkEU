@@ -24,6 +24,7 @@ import csv
 import json
 import logging
 import threading
+from contextlib import contextmanager
 import os
 import re
 import urllib.request          # fetch_static_jobs uses urllib.request.* by name
@@ -46,8 +47,8 @@ except ModuleNotFoundError as _pw_exc:
     PLAYWRIGHT_IMPORT_ERROR = f"{type(_pw_exc).__name__}: {_pw_exc}"
 # Desktop UI Stop/Pause. Imported, not reimplemented, so both scanners obey
 # the same control protocol.
-from packtoworkeu.scanning.common import check_control
-from packtoworkeu.scanning.common import completion_status,reconcile_scan_artifacts
+from packtoworkeu.scanning.common import check_control, ScanCancelled, sleep_interruptible
+from packtoworkeu.scanning.common import completion_status,reconcile_scan_artifacts, is_dns_failure
 from packtoworkeu.scanning.response_evidence import challenge_reason,http_error_reason,response_metadata,listing_block_message,is_confirmed_wall
 from packtoworkeu.scanning.detail_state import DetailRequestState
 from packtoworkeu.scanning.progress_events import final_diagnostics
@@ -56,6 +57,34 @@ from packtoworkeu.core.job_identity import (posting_identity,metadata_title,ever
     explicit_detail_url,merge_sources,merge_job_rows,finalize_job_csvs,read_job_csv,write_job_csv,
     portal_queue_key)
 from packtoworkeu.scanning.common import tls_context as _tls_context
+class _ATSOutageEvidence:
+    """Conservative run-wide circuit; a single host/provider cannot trip it."""
+    def __init__(self):
+        self.recent = collections.deque(maxlen=8)
+        self.tripped = False
+
+    def observe(self, outcome):
+        target = outcome['target']
+        error = outcome.get('error', '')
+        diagnostics = outcome.get('diagnostics', '')
+        listing = re.findall(r'listing incomplete:\s*([^|\n]+)', diagnostics, re.I)
+        terminal = error or (listing[-1] if listing else '')
+        low = terminal.casefold()
+        network = (is_dns_failure(terminal) or any(x in low for x in
+                   ('err_internet_disconnected', 'network is unreachable',
+                    'no route to host', 'network unreachable')))
+        # Do not turn an access wall or a rate-limit response into an outage.
+        if any(x in low for x in ('captcha', 'challenge', 'access blocked', 'verification')):
+            network = False
+        host = (urlparse(target.get('url', '')).hostname or '').casefold()
+        provider = (target.get('ats_type') or '').casefold()
+        self.recent.append((host, provider) if network and host and provider else None)
+        failures = [entry for entry in self.recent if entry]
+        if len({x[0] for x in failures}) >= 3 and len({x[1] for x in failures}) >= 2:
+            self.tripped = True
+        return self.tripped
+
+
 # Real-time logging: flush prints during long runs.
 import builtins as _builtins
 # Installed by the desktop app (set_progress_callback) so scanner output is
@@ -1222,6 +1251,24 @@ PREFLIGHT_TIMEOUT_SEC = 5
 PREFLIGHT_MAX_FAILURES = 2
 HTTP_RETRIES = 3
 HTTP_BACKOFF_BASE_SEC = 1.5
+# Workday applies listing rate limits across tenant subdomains. If it sends a
+# bare 429 without Retry-After, the old generic 1.5/3s backoff was too eager:
+# it re-hit the same limit before the provider window had time to cool down.
+# Use bounded, slower retries for Workday only; other providers keep the normal
+# network backoff. When Retry-After is present, that value still takes priority.
+WORKDAY_429_BACKOFF_BASE_SEC = 15.0
+# If request-level retries for a Workday listing page still return 429,
+# pause the shared provider gate and retry that exact offset in two bounded
+# cooldown rounds. Each page retry makes one HTTP request, then waits longer if
+# still throttled; existing rows remain retained if the provider stays limited.
+WORKDAY_LISTING_429_BACKOFF_SEC = 60.0
+WORKDAY_LISTING_429_PAGE_RETRIES = 2
+WORKDAY_LISTING_429_TARGET_RETRIES = 6
+# A small, target-level budget for Bol's official sitemap/JSON-LD fallback after
+# connection resets. The ordinary request retries happen first; no CAPTCHA or
+# access-wall retry uses this transport-only recovery probe.
+BOL_NETWORK_RECOVERY_MAX_PROBES = 3
+BOL_NETWORK_RECOVERY_DELAY_SEC = 6.0
 # Honor provider Retry-After values up to two minutes. If a provider asks for a
 # longer wait, stop retrying this request rather than sleeping for minutes or
 # sending a request earlier than requested.
@@ -1729,22 +1776,52 @@ _BUSINESS_HEAD_RE = re.compile(
 _HOST_GATES = {}
 _HOST_GATES_LOCK = threading.Lock()
 _CONN_LOCAL = threading.local()
-def _host_gate(netloc):
-    """Per-provider host semaphore; Workday tenant subdomains share one gate.
+# One process-wide cooldown across Workday tenant subdomains. Workday's 429
+# window can apply to the client rather than to one tenant host; without shared
+# state, parallel targets independently retry and keep the provider hot.
+_WORKDAY_COOLDOWN_LOCK = threading.Lock()
+_WORKDAY_COOLDOWN_UNTIL = 0.0
+_WORKDAY_NEXT_START = 0.0
+_WORKDAY_PACING_SEC = 0.0
+_WORKDAY_LAST_NOTIFIED_UNTIL = 0.0
 
-    PACKTOWORKEU_HOST_CONCURRENCY overrides the limit. Workday defaults to two
-    in-flight requests across all ``*.myworkdayjobs.com`` tenants because the
-    provider may rate-limit a client across tenant subdomains; other hosts keep
-    the existing default of three.
-    """
+def _workday_cooldown_remaining():
+    with _WORKDAY_COOLDOWN_LOCK:
+        until = _WORKDAY_COOLDOWN_UNTIL
+    return max(0.0, until - time.monotonic())
+
+def _extend_workday_cooldown(seconds):
+    """Extend, never shorten, the in-process Workday 429 quiet window."""
+    global _WORKDAY_COOLDOWN_UNTIL
+    try:
+        delay = float(seconds)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if not (delay > 0 and delay < 86400 * 365):
+        return
+    deadline = time.monotonic() + delay
+    with _WORKDAY_COOLDOWN_LOCK:
+        _WORKDAY_COOLDOWN_UNTIL = max(_WORKDAY_COOLDOWN_UNTIL, deadline)
+
+def _is_workday_host(netloc):
+    """Whether a URL/netloc belongs to a Workday-hosted public career board."""
     try:
         hostname = (urlparse("//" + str(netloc)).hostname or "").lower().rstrip(".")
     except Exception:
         hostname = ""
-    is_workday = (hostname == "myworkdayjobs.com"
-                  or hostname.endswith(".myworkdayjobs.com"))
+    return hostname == "myworkdayjobs.com" or hostname.endswith(".myworkdayjobs.com")
+
+def _host_gate(netloc):
+    """Per-provider host semaphore; Workday tenant subdomains share one gate.
+
+    PACKTOWORKEU_HOST_CONCURRENCY overrides the limit. Workday defaults to one
+    in-flight request across all ``*.myworkdayjobs.com`` tenants because the
+    provider may rate-limit a client across tenant subdomains; other hosts keep
+    the existing default of three.
+    """
+    is_workday = _is_workday_host(netloc)
     key = "@workday:myworkdayjobs.com" if is_workday else str(netloc).lower()
-    default_limit = 2 if is_workday else 3
+    default_limit = 1 if is_workday else 3
     try:
         raw_limit = os.environ.get("PACKTOWORKEU_HOST_CONCURRENCY")
         limit = max(1, min(16, int(raw_limit) if raw_limit else default_limit))
@@ -1756,6 +1833,71 @@ def _host_gate(netloc):
             gate = threading.BoundedSemaphore(limit)
             _HOST_GATES[key] = gate
         return gate
+@contextmanager
+def _workday_request_slot(scanner, url, attempt=1, defer_cooldown=False):
+    """Coordinate Workday across scanner threads without sleeping inside the gate."""
+    global _WORKDAY_NEXT_START, _WORKDAY_PACING_SEC
+    gate = _host_gate(urlparse(url).netloc)
+    try:
+        interval = max(0.0, min(10.0, float(os.environ.get(
+            'PACKTOWORKEU_WORKDAY_MIN_INTERVAL_SEC', '0.5'))))
+        if not (interval < float('inf')):
+            interval = 0.5
+    except (TypeError, ValueError):
+        interval = 0.5
+    while True:
+        remaining = _workday_cooldown_remaining()
+        if defer_cooldown and remaining > 0:
+            import math
+            raise urllib.error.HTTPError(url, 429, "Workday shared cooldown deferred",
+                                         {"Retry-After": str(math.ceil(remaining))}, None)
+        ATSScanner._wait_for_workday_cooldown(scanner, url)
+        if check_control(getattr(scanner, 'cancel_event', None), getattr(scanner, 'pause_event', None)):
+            raise ScanCancelled("Scan cancelled while waiting for Workday admission")
+        if not gate.acquire(timeout=0.25):
+            continue
+        with _WORKDAY_COOLDOWN_LOCK:
+            now = time.monotonic()
+            deadline = _WORKDAY_COOLDOWN_UNTIL
+            waited = float(getattr(scanner._tls, 'workday_waited_until', 0.0) or 0.0)
+            cooling = deadline > max(now, waited)
+            effective_interval = max(interval, _WORKDAY_PACING_SEC) if interval > 0 else 0.0
+            pacing_wait = max(0.0, _WORKDAY_NEXT_START - now) if effective_interval > 0 else 0.0
+            if not cooling and pacing_wait <= 0:
+                _WORKDAY_NEXT_START = now + effective_interval
+        if cooling:
+            gate.release()
+            continue
+        if pacing_wait > 0:
+            gate.release()
+            before_sleep = time.monotonic()
+            if not sleep_interruptible(pacing_wait, getattr(scanner, 'cancel_event', None),
+                                       getattr(scanner, 'pause_event', None), step=0.25):
+                raise ScanCancelled("Scan cancelled while pacing Workday requests")
+            if time.monotonic() - before_sleep < 1e-4:
+                with _WORKDAY_COOLDOWN_LOCK:
+                    _WORKDAY_NEXT_START = time.monotonic()
+            continue
+        break
+    try:
+        try:
+            yield
+            with _WORKDAY_COOLDOWN_LOCK:
+                if _WORKDAY_PACING_SEC > 0:
+                    _WORKDAY_PACING_SEC = max(0.0, _WORKDAY_PACING_SEC * 0.85 - 0.05)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                retry_after = ATSScanner._retry_after_seconds(exc)
+                fallback = WORKDAY_429_BACKOFF_BASE_SEC * (2 ** (attempt - 1))
+                if interval > 0:
+                    with _WORKDAY_COOLDOWN_LOCK:
+                        _WORKDAY_PACING_SEC = min(2.0, max(interval, _WORKDAY_PACING_SEC * 1.5 if _WORKDAY_PACING_SEC else 1.5))
+                _extend_workday_cooldown(retry_after if retry_after is not None else fallback)
+            raise
+    finally:
+        gate.release()
+
+
 def _keepalive_request(url, method, data, headers, timeout):
     """Return (status, payload_bytes) over a reused connection, or None when the
     response needs urlopen (redirects). Raises HTTPError for 4xx/5xx and
@@ -1877,7 +2019,7 @@ class ATSScanner:
                 aliases[identity] = cleaned
 
         from packtoworkeu.core.saved_details import remember_capture
-        remember_capture(self,url,text,captured_at=captured_at)
+        remember_capture(self,url,cleaned,captured_at=captured_at)
 
     def get_captured_jd(self, url):
         if not url:
@@ -1953,13 +2095,26 @@ class ATSScanner:
             print(f"[preflight] WARNING {len(failures)}/{len(hosts)} probe(s) "
                   "failed but proceeding.")
 
+    def _is_listing_response(self, url):
+        scope = getattr(self._tls, 'evidence_scope', '')
+        if bool(scope) and (
+                portal_queue_key(url) == portal_queue_key(scope)
+                or getattr(self._tls, 'listing_api_scope', '') == scope):
+            return True
+        try:
+            parsed = urlparse(url)
+            return bool(_is_workday_host(parsed.netloc) and re.search(
+                r"/wday/cxs/[^/]+/[^/]+/jobs/?$", parsed.path, re.I))
+        except Exception:
+            return False
+
     def _response_text(self,url,text,status=0):
         scope=getattr(self._tls,'evidence_scope','')
         self._detail_state.register(url,scope)
         # A provider response that is a wall is reported by scope: the target
         # listing URL itself means the board is unreadable, anything else is a
         # job-detail read whose failure belongs to JD coverage.
-        listing_scope = bool(scope) and portal_queue_key(url) == portal_queue_key(scope)
+        listing_scope = self._is_listing_response(url)
         reason=challenge_reason(text,subject='listing' if listing_scope else 'detail')
         if reason:
             self._detail_state.observe(url,kind='blocked',reason=reason,**response_metadata(text,status=status))
@@ -1970,8 +2125,12 @@ class ATSScanner:
         return text
 
     def _response_failure(self,url,exc):
-        reason=http_error_reason(exc)
-        if reason:
+        reason=http_error_reason(
+            exc, subject='listing' if self._is_listing_response(url) else 'detail')
+        # Listing-level refusals are already surfaced by the adapter's listing
+        # failure path. Do not mislabel a listing 429/403 as a JD/description
+        # failure; keep confirmed access walls as evidence for the run summary.
+        if reason and (not self._is_listing_response(url) or is_confirmed_wall(reason)):
             self._detail_state.register(url,getattr(self._tls,'evidence_scope',''))
             self._detail_state.observe(url,kind='blocked',reason=reason,**getattr(exc,'response_evidence',response_metadata(status=getattr(exc,'code',0))))
         return reason
@@ -2044,7 +2203,49 @@ class ATSScanner:
         except (TypeError, ValueError, OverflowError):
             return None
 
-    def _fetch(self, url, method="GET", body=None, timeout=None):
+    def _wait_for_workday_cooldown(self, url):
+        """Pause Workday traffic across tenant hosts until the shared 429 window ends.
+
+        The per-thread marker avoids sleeping twice in the request that already
+        performed its own backoff; other target workers still observe the shared
+        provider deadline. Pause and Stop remain cooperative during longer waits.
+        """
+        if not _is_workday_host(urlparse(url).netloc):
+            return
+        notified = False
+        while True:
+            with _WORKDAY_COOLDOWN_LOCK:
+                deadline = _WORKDAY_COOLDOWN_UNTIL
+            already_waited = float(getattr(self._tls, "workday_waited_until", 0.0) or 0.0)
+            if deadline <= already_waited:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._tls.workday_waited_until = max(already_waited, deadline)
+                return
+            if remaining > HTTP_RETRY_AFTER_MAX_SEC:
+                # A sibling request was asked to wait longer than our bounded
+                # in-run budget. Defer rather than block a worker for hours.
+                import math
+                raise urllib.error.HTTPError(
+                    url, 429, "Workday shared cooldown deferred",
+                    {"Retry-After": str(math.ceil(remaining))}, None)
+            if not notified:
+                global _WORKDAY_LAST_NOTIFIED_UNTIL
+                should_notify = False
+                with _WORKDAY_COOLDOWN_LOCK:
+                    if deadline > _WORKDAY_LAST_NOTIFIED_UNTIL + 0.5:
+                        _WORKDAY_LAST_NOTIFIED_UNTIL = deadline
+                        should_notify = True
+                if should_notify:
+                    _notify(f"Workday rate-limit cooldown: pausing provider requests for about {remaining:.0f}s.")
+                notified = True
+            if not sleep_interruptible(remaining, self.cancel_event, self.pause_event, step=0.25):
+                raise ScanCancelled("Scan cancelled while waiting for Workday rate-limit cooldown")
+            # A different target may have extended the provider window while
+            # this worker slept. Re-read before allowing another request.
+
+    def _fetch(self, url, method="GET", body=None, timeout=None, max_attempts=None):
         """Fetch a URL with transient-error retry + backoff.
 
         404/410 are definitive. Retry-After is honored for retryable HTTP
@@ -2052,10 +2253,23 @@ class ATSScanner:
         delay stops retries rather than being ignored or slept through.
         """
         timeout = timeout or HTTP_TIMEOUT_SEC
+        requested_attempts = (max_attempts if max_attempts is not None else
+                              getattr(self._tls, "http_attempt_limit", None))
+        try:
+            attempt_limit = max(1, int(
+                HTTP_RETRIES if requested_attempts is None else requested_attempts))
+            attempt_limit = min(attempt_limit, max(1, int(HTTP_RETRIES)))
+        except (TypeError, ValueError, OverflowError):
+            attempt_limit = max(1, int(HTTP_RETRIES))
         last_exc = None
-        for attempt in range(1, HTTP_RETRIES + 1):
+        for attempt in range(1, attempt_limit + 1):
+            # A 429 from one Workday tenant pauses requests to every tenant on
+            # the shared provider gate, rather than letting sibling targets
+            # continue to generate the same rate-limited traffic.
+            self._wait_for_workday_cooldown(url)
             _transport_note = None
             _retry_after = None
+            _is_429 = False
             try:
                 data = json.dumps(body).encode() if body is not None else None
                 req = Request(url, data=data, method=method, headers={
@@ -2063,7 +2277,9 @@ class ATSScanner:
                     "Accept": "application/json,text/xml,*/*",
                     "Content-Type": "application/json",
                 })
-                gate = _host_gate(urlparse(url).netloc)
+                is_workday = _is_workday_host(urlparse(url).netloc)
+                gate = (_workday_request_slot(self, url, attempt) if is_workday
+                        else _host_gate(urlparse(url).netloc))
                 with gate:
                     direct = _keepalive_request(
                         url, method, data, dict(req.header_items()), timeout)
@@ -2075,24 +2291,37 @@ class ATSScanner:
             except Exception as exc:
                 import urllib.error
                 if isinstance(exc, urllib.error.HTTPError):
-                    self._response_failure(url,exc)
+                    _wall_reason = self._response_failure(url, exc)
+                    # A verified challenge page is not a transient transport
+                    # failure. Do not hammer it with HTTP-level retries; callers
+                    # may use a different official route or the ordinary browser
+                    # fallback, which will stop if a human challenge persists.
+                    if _wall_reason and is_confirmed_wall(_wall_reason):
+                        if self._is_listing_response(url):
+                            raise RuntimeError(listing_block_message(_wall_reason))
+                        raise RuntimeError('blocked access: ' + _wall_reason)
                     # 404/410 are definitive; 429/5xx are transient — retry them.
                     if exc.code in (404, 410):
                         raise
                     if exc.code != 429 and exc.code < 500:
                         raise
                     last_exc = exc
-                    _transport_note = ('throttled_429' if exc.code == 429
+                    _is_429 = exc.code == 429
+                    _transport_note = ('throttled_429' if _is_429
                                        else 'server_5xx')
                     _retry_after = self._retry_after_seconds(exc)
+                    # Workday 429 cooldown is extended once inside _workday_request_slot.
                 elif not self._is_network_error(exc):
                     raise
                 else:
                     last_exc = exc
                     _transport_note = 'network_errors'
-            if attempt < HTTP_RETRIES:
+            if attempt < attempt_limit:
+                _fallback_base = (WORKDAY_429_BACKOFF_BASE_SEC
+                                 if _is_429 and _is_workday_host(urlparse(url).netloc)
+                                 else HTTP_BACKOFF_BASE_SEC)
                 _delay = (_retry_after if _retry_after is not None else
-                          HTTP_BACKOFF_BASE_SEC * (2 ** (attempt - 1)))
+                          _fallback_base * (2 ** (attempt - 1)))
                 if (_retry_after is not None
                         and _retry_after > HTTP_RETRY_AFTER_MAX_SEC):
                     scope = getattr(self._tls, 'evidence_scope', '')
@@ -2101,9 +2330,23 @@ class ATSScanner:
                         if _transport_note:
                             state.note_transport(scope, _transport_note)
                         state.note_transport(scope, 'retry_after_deferred')
+                    if _is_429 and _is_workday_host(urlparse(url).netloc):
+                        _notify(f"Workday HTTP 429 asked for {_retry_after:.0f}s; deferring this request instead of retrying early.")
                     raise last_exc
                 self._note_transport_retry(_transport_note, _delay)
-                time.sleep(_delay)
+                _workday_retry = _is_429 and _is_workday_host(urlparse(url).netloc)
+                if _workday_retry:
+                    _notify(f"Workday HTTP 429; waiting {_delay:.0f}s before bounded retry {attempt + 1}/{attempt_limit}.")
+                    with _WORKDAY_COOLDOWN_LOCK:
+                        waited_until = _WORKDAY_COOLDOWN_UNTIL
+                if _workday_retry:
+                    if not sleep_interruptible(_delay, self.cancel_event, self.pause_event, step=0.25):
+                        raise ScanCancelled("Scan cancelled while waiting for Workday rate-limit backoff")
+                    self._tls.workday_waited_until = max(
+                        float(getattr(self._tls, 'workday_waited_until', 0.0) or 0.0),
+                        waited_until)
+                else:
+                    time.sleep(_delay)
         raise last_exc
     def _get_json(self, url):
         return json.loads(self._fetch(url))
@@ -3328,7 +3571,19 @@ class ATSScanner:
             "privacy policy", "cookie policy", "terms of service",
             "equal opportunity", "data protection",
         )
-        if any(p in low for p in policy_phrases) and not _has_role_noun(low):
+        # A structured Workday requisition can use the German role marker
+        # Werkstudent without an English role noun (e.g. Data Protection).
+        # Never admit actual policy headings just because they carry the word.
+        workday_student_role = (
+            (parsed.hostname or '').endswith('.myworkdayjobs.com')
+            and '/job/' in parsed.path
+            and bool(re.search(r'_[A-Za-z0-9][\w-]*/?$', parsed.path))
+            and bool(re.match(r'(?i)^werkstudent(?:in)?\b', title))
+            and not any(p in low for p in ('privacy policy', 'cookie policy',
+                                            'terms of service', 'equal opportunity',
+                                            'data protection policy', 'data protection notice',
+                                            'data protection statement')))
+        if any(p in low for p in policy_phrases) and not (_has_role_noun(low) or workday_student_role):
             return False
         # Bare generic level/function words are not real titles — EXCEPT the
         # complete entry-level titles below, which are legitimate on their own
@@ -3754,6 +4009,18 @@ class ATSScanner:
                 self.store_captured_jd(url, description, captured_at=captured_at)
             else:
                 self.store_captured_jd(url, description)
+        elif (url and self.valid_job_url(url)
+              and getattr(self, '_detail_state', None) is not None
+              and extraction_method in (
+                  'lever_api', 'greenhouse_api', 'ashby_api',
+                  'smartrecruiters_api', 'recruitee_api', 'workable_api',
+                  'bamboohr_api', 'pinpoint_api', 'personio_api',
+                  'teamtailor_api', 'breezy_api', 'jobvite_api',
+                  'jazzhr_api', 'icims_api', 'successfactors_api')):
+            scope = target.get('url') or getattr(self._tls, 'evidence_scope', '')
+            self._detail_state.register(url, scope)
+            if url not in self._detail_state.outcomes:
+                self._detail_state.observe(url, '', kind='empty', transport=extraction_method)
         rec["Extracted Skills"] = ""
         return rec
     # ── ATS adapters ─────────────────────────────────────────────────────────
@@ -3791,9 +4058,20 @@ class ATSScanner:
         board = self._seed_slug(target) or (parts[0] if parts else "")
         if not board:
             return []
-        data = self._get_json(
-            f"https://api.ashbyhq.com/posting-api/job-board/{board}"
-            f"?includeCompensation=false")
+        api_url = f"https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=false"
+        try:
+            data = self._get_json(api_url)
+        except urllib.error.HTTPError as exc:
+            # Only an official Ashby URL whose path names the same board with
+            # different casing is evidence for one alternate spelling.
+            path_board = parts[0] if len(parts) == 1 else ''
+            if (exc.code != 404 or urlparse(url).hostname != 'jobs.ashbyhq.com'
+                    or not path_board or path_board == board
+                    or path_board.casefold() != board.casefold()):
+                raise
+            self._note('Ashby configured slug returned 404; trying the same board spelling from the saved URL once')
+            data = self._get_json(
+                f"https://api.ashbyhq.com/posting-api/job-board/{path_board}?includeCompensation=false")
         if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
             raise ValueError("Ashby response is not a complete job-board payload")
         if not data['jobs']:
@@ -3834,13 +4112,42 @@ class ATSScanner:
         data = self._get_json(
             f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true")
         rows = []
+        bol_recovery_budget = [BOL_NETWORK_RECOVERY_MAX_PROBES]
+
+        def _fetch_bol_source(source_url, label):
+            try:
+                return self._fetch(source_url)
+            except Exception as exc:
+                if (not self._is_network_error(exc)
+                        or bol_recovery_budget[0] <= 0):
+                    raise
+                bol_recovery_budget[0] -= 1
+                scope = getattr(self._tls, "evidence_scope", "")
+                self._detail_state.note_transport(scope, "recovery_probes")
+                self._note(
+                    f"Bol {label} transport failed after request retries; "
+                    f"waiting {BOL_NETWORK_RECOVERY_DELAY_SEC:.0f}s before one "
+                    f"recovery probe ({BOL_NETWORK_RECOVERY_MAX_PROBES - bol_recovery_budget[0]}/"
+                    f"{BOL_NETWORK_RECOVERY_MAX_PROBES})")
+                if not sleep_interruptible(
+                        BOL_NETWORK_RECOVERY_DELAY_SEC, self.cancel_event,
+                        self.pause_event, step=0.25):
+                    raise ScanCancelled(
+                        f"Scan cancelled while recovering Bol {label} transport")
+                payload = self._fetch(source_url, max_attempts=1)
+                self._note(f"Bol {label} recovered after one delayed transport probe")
+                return payload
+
         # Bol publishes placeholders in Greenhouse for most roles. Its own
         # sitemap and JobPosting JSON-LD carry the full JD under the same ID.
         bol_links = {}
         if board == 'bolcomen' and any(len(self._strip_html(j.get('content') or '')) < 200 for j in data.get('jobs', [])):
             from .bol_descriptions import sitemap_jobs
             try:
-                bol_links = sitemap_jobs(self._fetch('https://careers.bol.com/sitemap.xml'))
+                bol_links = sitemap_jobs(_fetch_bol_source(
+                    'https://careers.bol.com/sitemap.xml', 'sitemap'))
+            except ScanCancelled:
+                raise
             except Exception as exc:
                 self._note(f'detail fallback: Bol sitemap unavailable: {type(exc).__name__}: {exc}')
         bol_remaining = 30
@@ -3854,9 +4161,13 @@ class ATSScanner:
                 bol_remaining -= 1
                 from .bol_descriptions import posting_description
                 try:
-                    full = posting_description(self._fetch(link), job.get('id'), job.get('title') or '')
+                    full = posting_description(
+                        _fetch_bol_source(link, f"ID {job.get('id')}"),
+                        job.get('id'), job.get('title') or '')
                     if len(full) >= 200:
                         desc, description_url = full, link
+                except ScanCancelled:
+                    raise
                 except Exception as exc:
                     self._note(f'detail fallback: Bol ID {job.get("id")}: {type(exc).__name__}: {exc}')
             job_type = self.classify_job_type(
@@ -3868,6 +4179,10 @@ class ATSScanner:
             if description_url and row.get('Support Evidence'):
                 row['Support Evidence URL'] = description_url
             rows.append(row)
+        if board == 'bolcomen' and not bol_links and any(len(self._strip_html(j.get('content') or '')) < 200 for j in data.get('jobs', [])):
+            self._note('detail fallback: Bol sitemap returned 0 matching job URLs')
+        if rows:
+            self._note(f'ATS listing complete: observed={len(rows)}; total={len(rows)}')
         return rows
     def scan_lever(self, target):
         url = target["url"]
@@ -3945,6 +4260,8 @@ class ATSScanner:
                 target, job.get("text"), job.get("hostedUrl"),
                 location, loc_val, job_type, desc, "lever_api")
             rows.append(row)
+        if rows:
+            self._note(f'ATS listing complete: observed={len(rows)}; total={len(rows)}')
         return rows
     def scan_smartrecruiters(self, target):
         url = target["url"]
@@ -4334,21 +4651,97 @@ class ATSScanner:
         slug = self._seed_slug(target) or (path_seg[0] if path_seg else "")
         if not slug:
             return []
-        # 2026-10-19: the www.workable.com endpoint now answers with a Cloudflare
-        # 302, so the widget endpoint on apply.workable.com is tried first. It
-        # carries the per-job description (the www payload did too); the www URL
-        # stays as the fallback.
-        data = {}
-        for _url in (f"https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true",
-                     f"https://www.workable.com/api/accounts/{slug}?details=true"):
-            try:
-                data = self._get_json(_url) or {}
-            except Exception:
-                data = {}
-            if data.get("jobs"):
-                break
+        # Prefer Workable's apply-site widget API; the www endpoint can redirect
+        # into Cloudflare. If both APIs fail or return malformed payloads, make
+        # one normal browser pass over the public listing. That gives an
+        # automatic-JS verification a chance to finish without trying to solve
+        # or evade a human challenge. A persistent wall remains an honest error,
+        # not a false "zero jobs" result.
+        api_urls = (
+            f"https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true",
+            f"https://www.workable.com/api/accounts/{slug}?details=true",
+        )
+        data = None
+        empty_payload = None
+        api_errors = []
+
+        def _resolve_failed_api_routes(reason):
+            for failed_url, _exc in api_errors:
+                self._detail_state.register(failed_url, target.get("url", ""))
+                self._detail_state.observe(
+                    failed_url, kind="resolved", reason=reason,
+                    transport="alternate Workable listing route")
+
+        previous_listing_scope = getattr(self._tls, "listing_api_scope", None)
+        self._tls.listing_api_scope = target.get("url", "")
+        try:
+            for api_url in api_urls:
+                try:
+                    candidate = self._get_json(api_url)
+                except Exception as exc:
+                    api_errors.append((api_url, exc))
+                    self._note(
+                        f"Workable API route failed ({type(exc).__name__}: {exc})")
+                    continue
+                if not isinstance(candidate, dict) or not isinstance(candidate.get("jobs"), list):
+                    exc = ValueError("Workable API response has no jobs array")
+                    api_errors.append((api_url, exc))
+                    self._note(str(exc))
+                    continue
+                if candidate["jobs"]:
+                    data = candidate
+                    if api_errors:
+                        _resolve_failed_api_routes(
+                            "alternate Workable API route returned a valid listing")
+                    break
+                if empty_payload is None:
+                    empty_payload = candidate
+
+            if data is None and any(
+                    getattr(exc, "code", None) == 429 for _, exc in api_errors):
+                # Do not issue a browser-page request into the same provider
+                # after an unresolved 429; _fetch already made its bounded
+                # Retry-After-aware attempts. Preserve the real rate-limit
+                # error instead of either hammering another path or claiming 0.
+                self._note(
+                    "Workable listing remains rate-limited after bounded HTTP "
+                    "retries; no browser fallback request was sent")
+                raise next(exc for _, exc in api_errors
+                           if getattr(exc, "code", None) == 429)
+
+            if data is None and (api_errors or empty_payload is None):
+                self._note(
+                    "Workable API listing was unreadable; trying the public page "
+                    "once in a normal browser (no challenge solving)")
+                browser_rows = self.browser_fallback(target)
+                if browser_rows:
+                    _resolve_failed_api_routes(
+                        "normal browser listing recovered after API route failure")
+                    self._note(
+                        f"Workable browser fallback recovered {len(browser_rows)} posting(s)")
+                    return browser_rows
+                self._note(
+                    "listing incomplete: Workable API routes were unreadable and "
+                    "the browser pass found no postings")
+                return []
+            if data is None:
+                # Both API routes returned a structurally valid empty listing.
+                # Keep that distinct from transport/challenge failure.
+                data = empty_payload
+                self._note('verified empty: both Workable API routes returned valid empty jobs arrays')
+        finally:
+            if previous_listing_scope is None:
+                try:
+                    del self._tls.listing_api_scope
+                except AttributeError:
+                    pass
+            else:
+                self._tls.listing_api_scope = previous_listing_scope
+
         rows = []
         for job in data.get("jobs", []):
+            if not isinstance(job, dict):
+                continue
             loc_parts = [x for x in [job.get("city"), job.get("country")] if x]
             location = ", ".join(loc_parts) if loc_parts else ""
             remote = job.get("worktype") == "remote" or job.get("telecommuting")
@@ -4467,6 +4860,22 @@ class ATSScanner:
                 target, job.get("jobOpeningName"), job_url, location,
                 raw_location, job_type, desc, "bamboohr_api"))
         return rows
+    def _workday_structured_location(self, raw):
+        """Recover only explicit ISO3 country prefixes from Workday location fields."""
+        formatted = self.format_location(raw)
+        text = str(raw or '').strip()
+        match = re.match(r'^(USA|IND|GBR|PAN)(?:\.|\s+-\s+|\s+)(?=\S)', text)
+        if not match:
+            return formatted
+        country = {'USA': 'United States', 'IND': 'India', 'GBR': 'United Kingdom', 'PAN': 'Panama'}[match.group(1)]
+        from packtoworkeu.core.location_country import country_from_location
+        other = country_from_location(text)
+        if other and other != country:
+            return formatted
+        if other:
+            return formatted
+        return country
+
     def scan_workday(self, target):
         url = target["url"]
         parsed = urlparse(url)
@@ -4512,6 +4921,7 @@ class ATSScanner:
         except ValueError:
             detail_budget = [2000]
         rows = []
+        collected_jobs = []
         _empty_identity = 0
         listing_paths = set()
         first_page_paths = None
@@ -4544,12 +4954,40 @@ class ATSScanner:
             self._tls=threading.local()
         def _detail(ext_path):
             self._tls.evidence_scope=target["url"]
+            api_url = f"https://{host}/wday/cxs/{tenant}/{site}{ext_path}"
+            posting_url = f"https://{host}/{site}{ext_path}"
+            self._detail_state.register(api_url, target["url"])
+            self._detail_state.link_coverage_source(target["url"], posting_url, api_url)
             try:
-                d = self._get_json(
-                    f"https://{host}"
-                    f"/wday/cxs/{tenant}/{site}{ext_path}")
+                d = self._get_json(api_url)
                 return (d or {}).get("jobPostingInfo") or {}
-            except Exception:
+            except _urlerr.HTTPError as exc:
+                if api_url not in self._detail_state.outcomes:
+                    if exc.code == 429:
+                        self._detail_state.observe(
+                            api_url, kind='blocked',
+                            reason='http 429 access blocked (human verification not confirmed)',
+                            transport='workday_api', status=429)
+                        self._detail_state.note_transport(target["url"], 'throttled_429')
+                    elif exc.code in (401, 403):
+                        self._detail_state.observe(
+                            api_url, kind='blocked',
+                            reason=f'http_status={exc.code} ({exc.reason})',
+                            transport='workday_api', status=exc.code)
+                    else:
+                        self._detail_state.observe(
+                            api_url, kind='failed',
+                            reason=f'HTTP {exc.code}: {exc.reason}',
+                            transport='workday_api', status=exc.code)
+                        self._detail_state.note_transport(target["url"], 'detail_errors')
+                return None
+            except Exception as exc:
+                if api_url not in self._detail_state.outcomes:
+                    self._detail_state.observe(
+                        api_url, kind='failed',
+                        reason=f'{type(exc).__name__}: {exc}',
+                        transport='workday_api')
+                    self._detail_state.note_transport(target["url"], 'detail_errors')
                 return None
         pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
         # If the seed's site name is rejected (400/404/422), retry the first
@@ -4558,6 +4996,65 @@ class ATSScanner:
         _site_candidates = [site] + (
             [url_site] if url_site and url_site != site else [])
         import urllib.error as _urlerr
+
+        listing_cooldown_retry_budget = [WORKDAY_LISTING_429_TARGET_RETRIES]
+
+        def _post_listing_page(page_api, body):
+            """Retry this exact offset within the target's bounded cooldown budget."""
+            page_retry = 0
+            while True:
+                previous_limit = getattr(self._tls, "http_attempt_limit", None)
+                # Initial call gets the ordinary request-level retry budget.
+                # Once that is exhausted, each cooldown round probes once; if
+                # still limited, the next round waits longer instead of
+                # repeating a burst of short retries.
+                if page_retry:
+                    self._tls.http_attempt_limit = 1
+                try:
+                    return self._post_json(page_api, body)
+                except _urlerr.HTTPError as exc:
+                    if exc.code != 429:
+                        raise
+                    retry_after = self._retry_after_seconds(exc)
+                    if (retry_after is not None
+                            and retry_after > HTTP_RETRY_AFTER_MAX_SEC):
+                        self._note(
+                            f"Workday listing HTTP 429 asked for {retry_after:.0f}s; "
+                            "page recovery deferred to a later scan")
+                        raise
+                    if (listing_cooldown_retry_budget[0] <= 0
+                            or page_retry >= WORKDAY_LISTING_429_PAGE_RETRIES):
+                        self._note(
+                            f"Workday listing HTTP 429 persisted after {page_retry} "
+                            f"cooldown retries for this page; offset="
+                            f"{body.get('offset', 0)} remains incomplete")
+                        raise
+                    retry_ordinal = (WORKDAY_LISTING_429_TARGET_RETRIES
+                                     - listing_cooldown_retry_budget[0] + 1)
+                    fallback = min(HTTP_RETRY_AFTER_MAX_SEC,
+                                   WORKDAY_LISTING_429_BACKOFF_SEC * (2 ** (retry_ordinal - 1)))
+                    cooldown = max(fallback, retry_after or 0.0)
+                    _extend_workday_cooldown(cooldown)
+                    self._note(
+                        f"Workday listing HTTP 429 at offset={body.get('offset', 0)}; "
+                        f"waiting for shared cooldown, retry {retry_ordinal}/"
+                        f"{WORKDAY_LISTING_429_TARGET_RETRIES} for this target")
+                    _notify(
+                        f"Workday listing HTTP 429 at offset {body.get('offset', 0)}; "
+                        f"cooldown retry {retry_ordinal}/"
+                        f"{WORKDAY_LISTING_429_TARGET_RETRIES} after about {cooldown:.0f}s.")
+                    self._wait_for_workday_cooldown(page_api)
+                    listing_cooldown_retry_budget[0] -= 1
+                    page_retry += 1
+                finally:
+                    if previous_limit is None:
+                        try:
+                            del self._tls.http_attempt_limit
+                        except AttributeError:
+                            pass
+                    else:
+                        self._tls.http_attempt_limit = previous_limit
+
         try:
             while True:
                 if check_control(self.cancel_event, self.pause_event):
@@ -4574,7 +5071,7 @@ class ATSScanner:
                         _api = (f"https://{host}"
                                 f"/wday/cxs/{tenant}/{_cand}/jobs")
                         try:
-                            data = self._post_json(_api, {
+                            data = _post_listing_page(_api, {
                                 "appliedFacets": {}, "limit": limit,
                                 "offset": offset, "searchText": "",
                             })
@@ -4592,7 +5089,7 @@ class ATSScanner:
                     if data is None:
                         raise _last_exc
                 else:
-                    data = self._post_json(api, {
+                    data = _post_listing_page(api, {
                         "appliedFacets": {}, "limit": limit, "offset": offset,
                         "searchText": "",
                     })
@@ -4635,104 +5132,98 @@ class ATSScanner:
                     else:
                         repeated_page = True
                     break
-                jobs = unique_jobs
-                # Decide per job, in list order, whether a detail GET is needed.
-                plan = []
-                for job in jobs:
-                    ext = job.get("externalPath", "")
-                    loc_text = job.get("locationsText") or ""
-                    # Blank or "N Locations" list locations need the detail for
-                    # the real site (EMBL visitor programmes, Autodesk).
-                    multi_site = (not loc_text.strip()) or bool(
-                        re.fullmatch(r"\s*\d+\s+locations?\s*", loc_text, re.I))
-                    want_desc = detail_budget[0] > 0
-                    if want_desc:
-                        detail_budget[0] -= 1
-                    need = bool(ext) and (want_desc or multi_site)
-                    plan.append((job, ext if need else "", want_desc, multi_site))
-                ext_list = [p[1] for p in plan if p[1]]
-                if pool is not None and len(ext_list) > 1:
-                    infos = list(pool.map(_detail, ext_list))
-                else:
-                    infos = [_detail(e) for e in ext_list]
-                info_iter = iter(infos)
-                for job, ext, want_desc, multi_site in plan:
-                    seen += 1
-                    if seen % 100 == 0:
-                        logging.info("Workday %s: %d/%s postings processed",
-                                     target.get("name", tenant), seen, total)
-                    title = job.get("title", "")
-                    # FIX W1-1b: the public URL is /<site><externalPath>; without
-                    # the site segment the link does not resolve to the posting.
-                    job_url = f"https://{host}/{site}{job.get('externalPath', '')}" \
-                        if job.get("externalPath") else ""
-                    if not title.strip() and not job_url:
-                        # FIX P19c (2026-10-28): Workday's CXS list occasionally
-                        # carries an entry with no title, no externalPath, no
-                        # locationsText and no requisition id. It used to be
-                        # written as a quarantine row whose own columns were all
-                        # empty, so run 20261028T192816 reported "Quarantined 3"
-                        # with two rows that could not be reviewed, and the
-                        # reason ("invalid_or_application_only_url") described a
-                        # URL that was never there. Nothing is lost by skipping
-                        # it -- there is nothing to lose -- but it stays counted
-                        # and named in this seed's diagnostics line.
-                        _empty_identity += 1
-                        self._detail_state.note_transport(
-                            getattr(self._tls, 'evidence_scope', ''),
-                            'empty_listing_item')
-                        continue
-                    location = self.format_location(job.get("locationsText") or "")
-                    req = ""
-                    for b in job.get("bulletFields") or []:
-                        if re.match(r"^R\d+$", str(b)):
-                            req = str(b)
-                            break
-                    # FIX W1-1b: the Workday LIST response carries no JD, so the
-                    # CXS detail endpoint supplies the description.
-                    desc = ""
-                    loc_text = job.get("locationsText") or ""
-                    if ext:
-                        info = next(info_iter) or {}
-                        if multi_site:
-                            # Primary site first, then any additional sites.
-                            sites = [info.get("location") or ""] + [
-                                x for x in (info.get("additionalLocations") or [])
-                                if isinstance(x, str)]
-                            sites = [x for x in sites if x.strip()]
-                            if sites:
-                                loc_text = sites[0]
-                                location = self.format_location(loc_text)
-                        if want_desc:
-                            desc = self._strip_html(info.get("jobDescription") or "")
-                    job_type = self.classify_job_type(
-                        "", job.get("remoteType") or "", desc)
-                    row = self.make_row(
-                        target, title, job_url, location,
-                        loc_text, job_type, desc,
-                        "workday_api")
-                    if req:
-                        row["Canonical Job ID"] = (
-                            f"{target['name'].casefold()}|workday|{req.casefold()}")
-                    rows.append(row)
+                collected_jobs.extend(unique_jobs)
                 offset += raw_page_size
                 # Workday can report total=2000 while serving real postings
                 # beyond offset 2000. Traverse capped searches to an explicit
                 # terminal page instead of silently truncating the board.
                 if total is not None and total < 2000 and offset >= total:
                     break
-                if raw_page_size < limit and total is not None and total < 2000:
-                    break
-        except (_urlerr.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            if not rows:
+        except (_urlerr.URLError, TimeoutError, OSError, json.JSONDecodeError,
+                RuntimeError) as exc:
+            if not collected_jobs:
                 raise
             listing_failure = f'listing request failed after retained pages ({type(exc).__name__}: {exc})'
+        try:
+            saved_reader = getattr(self, '_saved_jd_reader', None)
+            plan = []
+            for job in collected_jobs:
+                ext = job.get("externalPath", "")
+                loc_text = job.get("locationsText") or ""
+                # Blank or "N Locations" list locations need the detail for
+                # the real site (EMBL visitor programmes, Autodesk).
+                multi_site = (not loc_text.strip()) or bool(
+                    re.fullmatch(r"\s*\d+\s+locations?\s*", loc_text, re.I))
+                reused_desc, reused_at = "", ""
+                if ext and saved_reader is not None:
+                    posting_url = f"https://{host}/{site}{ext}"
+                    saved_row = saved_reader.read(posting_url)
+                    if saved_row and len(str(saved_row.get('description') or '').strip()) >= 200:
+                        reused_desc = str(saved_row.get('description') or '')
+                        reused_at = str(saved_row.get('jd_captured_at') or '')
+                want_desc = (not reused_desc) and (detail_budget[0] > 0)
+                if want_desc:
+                    detail_budget[0] -= 1
+                need = bool(ext) and (want_desc or multi_site)
+                plan.append((job, ext if need else "", want_desc, multi_site, reused_desc, reused_at))
+            ext_list = [p[1] for p in plan if p[1]]
+            if pool is not None and len(ext_list) > 1:
+                infos = list(pool.map(_detail, ext_list))
+            else:
+                infos = [_detail(e) for e in ext_list]
+            info_iter = iter(infos)
+            for job, ext, want_desc, multi_site, reused_desc, reused_at in plan:
+                seen += 1
+                if seen % 100 == 0:
+                    logging.info("Workday %s: %d/%s postings processed",
+                                 target.get("name", tenant), seen, total)
+                title = job.get("title", "")
+                job_url = f"https://{host}/{site}{job.get('externalPath', '')}" \
+                    if job.get("externalPath") else ""
+                if not title.strip() and not job_url:
+                    _empty_identity += 1
+                    self._detail_state.note_transport(
+                        getattr(self._tls, 'evidence_scope', ''),
+                        'empty_listing_item')
+                    continue
+                location = self._workday_structured_location(job.get("locationsText") or "")
+                req = ""
+                for b in job.get("bulletFields") or []:
+                    if re.match(r"^R\d+$", str(b)):
+                        req = str(b)
+                        break
+                desc = reused_desc
+                captured_at = reused_at
+                loc_text = job.get("locationsText") or ""
+                if ext:
+                    info = next(info_iter) or {}
+                    if multi_site:
+                        sites = [info.get("location") or ""] + [
+                            x for x in (info.get("additionalLocations") or [])
+                            if isinstance(x, str)]
+                        sites = [x for x in sites if x.strip()]
+                        if sites:
+                            loc_text = sites[0]
+                            location = self._workday_structured_location(loc_text)
+                    if want_desc:
+                        desc = self._strip_html(info.get("jobDescription") or "")
+                job_type = self.classify_job_type(
+                    "", job.get("remoteType") or "", desc)
+                row = self.make_row(
+                    target, title, job_url, location,
+                    loc_text, job_type, desc,
+                    "workday_api", captured_at=captured_at)
+                if req:
+                    row["Canonical Job ID"] = (
+                        f"{target['name'].casefold()}|workday|{req.casefold()}")
+                rows.append(row)
         finally:
             if pool is not None:
                 pool.shutdown(wait=True)
         observed = len(listing_paths) + _empty_identity
         capped_complete = total is not None and total >= 2000 and terminal_page
         complete = (not listing_failure and not repeated_page and total is not None
+                    and not listing_duplicates and not _empty_identity
                     and ((total < 2000 and observed == total) or capped_complete))
         reconciled_total = observed if capped_complete else total
         if complete:
@@ -5328,9 +5819,10 @@ class ATSScanner:
             print(f"   {status.upper()}: [{target['name']}] wrote={len(accepted)}, quarantined={len(quarantined)}, dups={duplicates}")
             return {"idx": idx, "target": target, "error": error,
                     "err_type": err_type, "err_msg": err_msg,
-                    "accepted": len(accepted)}
+                    "accepted": len(accepted), "diagnostics": " | ".join(diagnostics)}
 
         outcomes = []
+        outage = _ATSOutageEvidence()
         if ats_workers <= 1 or len(targets) <= 1:
             for idx, target in enumerate(targets, 1):
                 if check_control(self.cancel_event, self.pause_event):
@@ -5339,18 +5831,28 @@ class ATSScanner:
                 _outcome = _scan_one_ats(idx, target, defer_error_record=True)
                 if _outcome:
                     outcomes.append(_outcome)
+                    if outage.observe(_outcome):
+                        break
         else:
             import concurrent.futures as _cf
             ats_pool = _cf.ThreadPoolExecutor(max_workers=ats_workers, thread_name_prefix="ats")
             try:
-                futs = []
-                for idx, target in enumerate(targets, 1):
-                    if check_control(self.cancel_event, self.pause_event):
+                source = iter(enumerate(targets, 1))
+                pending = set()
+                exhausted = False
+                while pending or not exhausted:
+                    while not exhausted and not outage.tripped and len(pending) < ats_workers:
+                        if check_control(self.cancel_event, self.pause_event):
+                            exhausted = True
+                            break
+                        try:
+                            idx, target = next(source)
+                        except StopIteration:
+                            exhausted = True
+                            break
+                        pending.add(ats_pool.submit(_scan_one_ats, idx, target, True))
+                    if not pending:
                         break
-                    futs.append(ats_pool.submit(
-                        _scan_one_ats, idx, target, True))
-                pending = set(futs)
-                while pending:
                     if self.cancel_event is not None and self.cancel_event.is_set():
                         for _f in pending:
                             _f.cancel()
@@ -5362,10 +5864,20 @@ class ATSScanner:
                             _outcome = _f.result()
                             if _outcome:
                                 outcomes.append(_outcome)
+                                outage.observe(_outcome)
                         except Exception as _wexc:
                             self._record_error("?", "ats_worker", type(_wexc).__name__, str(_wexc))
+                    # Already-running requests finish and keep their results;
+                    # no new targets start after corroborated outage evidence.
+                    if outage.tripped:
+                        exhausted = True
             finally:
                 ats_pool.shutdown(wait=False, cancel_futures=True)
+        if outage.tripped:
+            print("[network] Multiple ATS hosts/providers reported DNS or route failure. "
+                  "Remaining targets were deferred, not scanned; in-flight work was retained. "
+                  "Automatic network retries are deferred. Check connectivity, "
+                  "then use Retry incomplete for deferred and partial targets.")
         # Deferred second pass for targets lost to transient network resets
         # (run 20261110T185858: five boards whose APIs verified live died on
         # WinError 10054 after the per-request retries were exhausted).
@@ -5383,6 +5895,12 @@ class ATSScanner:
                 self._record_error(_o["target"]["name"], "target",
                                    _o["err_type"], _o["err_msg"],
                                    _o["target"]["url"])
+        if outage.tripped:
+            for _o in _retryable:
+                self._record_error(_o["target"]["name"], "target",
+                                   _o["err_type"], _o["err_msg"],
+                                   _o["target"]["url"])
+            _retryable = []
         if _retryable:
             print(f"\nRetrying {len(_retryable)} target(s) lost to network "
                   "errors (deferred second pass)...")

@@ -510,9 +510,9 @@ def classify_category(title: str, text: str = "") -> str:
     _load_data()
     clean_title = (title or "").strip()
 
+    title_cat = ""
+    title_score = 0
     if clean_title:
-        best_cat = ""
-        best_score = 0
         for cat, reg in _CATEGORY_REGEXES:
             if not reg.search(clean_title):
                 continue
@@ -520,11 +520,11 @@ def classify_category(title: str, text: str = "") -> str:
             for kw_re, weight in _CATEGORY_KEYWORD_RE.get(cat, ()):
                 if kw_re.search(clean_title):
                     score += weight
-            if score > best_score:
-                best_score = score
-                best_cat = cat
-        if best_cat:
-            return best_cat
+            if score > title_score:
+                title_score = score
+                title_cat = cat
+        if title_cat and (title_score >= 4 or not (text or "").strip()):
+            return title_cat
 
     clean_text = (text or "").strip()
     if clean_text:
@@ -547,7 +547,7 @@ def classify_category(title: str, text: str = "") -> str:
         if best_cat and best_score >= 4:
             return best_cat
 
-    return "Other"
+    return title_cat or "Other"
 
 
 def classify_domain(industry: str, title: str = "", text: str = "", company: str = "") -> str:
@@ -628,12 +628,12 @@ def extract_terms(
     seen_skills: set[str] = set()
     if combined:
         for item in _iter_matched_skills(combined):
-            term_name = item["term"]
+            raw_term = item["term"]
+            term_name = "Communication" if raw_term == "Communication skills" else raw_term
             if term_name in seen_skills:
                 continue
             seen_skills.add(term_name)
-            grp = item["group"]
-            kind = _SKILL_KINDS[term_name]
+            kind = _SKILL_KINDS.get(term_name, _SKILL_KINDS[raw_term])
             terms.append(("skill", term_name))
             terms.append((kind, term_name))
 
