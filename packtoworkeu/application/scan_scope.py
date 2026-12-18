@@ -301,6 +301,45 @@ def retry_status(db_path, run_id):
     }
 
 
+
+def _unverified_only_complete_jds(row) -> bool:
+    """True when a partial target read every observed JD cleanly and its only
+    incomplete marker is 'listing completeness unverified' (e.g. no next-page
+    button on the final page). Preserves PARTIAL in scan_log so saved-job
+    closure protection stays strict, while keeping healthy portals out of Retry."""
+    import re
+    if (row['status'] or '').strip().casefold() != 'partial':
+        return False
+    if (row['error'] or '').strip():
+        return False
+    diag = row['diagnostics'] or ''
+    if not re.search(r'listing completeness unverified', diag, re.I):
+        return False
+    # Any other incomplete marker keeps the target in Retry.
+    other_incomplete = re.compile(
+        r'(?i)(?:blocked access:|blocked by bot protection:|challenge page served instead of|'
+        r'JD coverage incomplete:|listing incomplete:|'
+        r'page\s+cap[^|]*reached|(?:dom|listing|row)\s+cap[^|]*(?:reached|more)|'
+        r'pagination\s+(?:stopped|cap|incomplete)|\bboard has more pages\b|'
+        r'\bpages? of repeats\b|no new listings on \d+ consecutive pages|'
+        r're-served the same listing|listing[^|]*time budget[^|]*exhausted)'
+    )
+    if other_incomplete.search(diag):
+        return False
+    cov = re.findall(r'JD coverage: ([^|\n]+)', diag, re.I)
+    if not cov:
+        return False
+    parts = dict(re.findall(r'(\w+)=(\d+)', cov[-1]))
+    observed = int(parts.get('observed', 0))
+    readable = int(parts.get('readable', 0))
+    if observed <= 0 or readable != observed:
+        return False
+    for k in ('thin', 'empty', 'failed', 'blocked', 'unattempted'):
+        if int(parts.get(k, 0)) != 0:
+            return False
+    return True
+
+
 def retry_plan(db_path, run_id, *, reasons=None, reviews=None):
     """New campaign using only final unsuccessful routes of a finished run."""
     run = db.get_scan_run(db_path, run_id)
@@ -313,27 +352,44 @@ def retry_plan(db_path, run_id, *, reasons=None, reviews=None):
     try:
         from packtoworkeu.scanning.common import contradicted_zero
         import re
+        # Walk the full resume chain (oldest ancestor -> current run_id) so
+        # targets already settled in a parent run keep their recorded outcome
+        # instead of being misreported as "No scan-log outcome was saved".
+        chain = []
+        seen_runs = set()
+        cur_id = run_id
+        while cur_id and cur_id not in seen_runs:
+            seen_runs.add(cur_id)
+            chain.append(cur_id)
+            parent = conn.execute('SELECT error FROM scan_runs WHERE run_id=?', (cur_id,)).fetchone()
+            cur_id = db.parse_resume_link(parent[0]) if parent else ''
+        chain.reverse()
+
         states = {}
-        for r in conn.execute('SELECT scanner,seed_name,company,target_country,seed_url,provider,status,jobs_found,error,diagnostics FROM scan_log WHERE run_id=? ORDER BY id',(run_id,)):
-            key = (r['scanner'],target_key(dict(r)))
-            status = r['status']; diag = r['diagnostics'] or ''
-            conflict = not r['jobs_found'] and contradicted_zero(diag)
-            if conflict and status == 'empty': status = 'unverified_empty'
-            review = _completed_listing_review(r)
-            if reviews is not None:
-                reviews.pop(key, None)
-                if review: reviews[key] = review
-            states[key] = 'detail_review' if review else status
-            if reasons is not None:
-                why = _retry_reason(dict(r), status=status)
-                coverage = re.findall(r'JD coverage: ([^|\n]+)', diag)
-                parts = dict(re.findall(r'(\w+)=(\d+)',coverage[-1])) if coverage else {}
-                notes = []
-                if 'shared detail time budget exhausted' in diag: notes.append('detail time limit reached')
-                if 'LIST budget reached' in diag: notes.append('listing also stopped before its last page')
-                if parts.get('unattempted','0') != '0' and 'budget_skipped=' in diag: notes.append('previously unread postings remain')
-                if notes: why += ' Additional evidence: ' + '; '.join(notes) + '.'
-                reasons[key] = (status, why)
+        for chain_run_id in chain:
+            for r in conn.execute('SELECT scanner,seed_name,company,target_country,seed_url,provider,status,jobs_found,error,diagnostics FROM scan_log WHERE run_id=? ORDER BY id',(chain_run_id,)):
+                key = (r['scanner'],target_key(dict(r)))
+                status = r['status']; diag = r['diagnostics'] or ''
+                conflict = not r['jobs_found'] and contradicted_zero(diag)
+                if conflict and status == 'empty': status = 'unverified_empty'
+                review = _completed_listing_review(r)
+                if reviews is not None:
+                    reviews.pop(key, None)
+                    if review: reviews[key] = review
+                states[key] = 'detail_review' if review else ('settled_unverified' if _unverified_only_complete_jds(r) else status)
+                if reasons is not None:
+                    why = _retry_reason(dict(r), status=status)
+                    coverage = re.findall(r'JD coverage: ([^|\n]+)', diag)
+                    parts = dict(re.findall(r'(\w+)=(\d+)',coverage[-1])) if coverage else {}
+                    notes = []
+                    if 'shared detail time budget exhausted' in diag: notes.append('detail time limit reached')
+                    if 'LIST budget reached' in diag: notes.append('listing also stopped before its last page')
+                    _bs_vals = re.findall(r'budget_skipped=(\d+)', diag)
+                    if parts.get('unattempted','0') != '0' and _bs_vals and int(_bs_vals[-1]) > 0: notes.append('previously unread postings remain')
+                    if notes: why += ' Additional evidence: ' + '; '.join(notes) + '.'
+                    if chain_run_id != run_id:
+                        why = f'[from {chain_run_id}] ' + why
+                    reasons[key] = (status, why)
 
         # A target in the frozen scope with no final scan_log row is not a
         # success. Treat it as incomplete and say explicitly that its outcome

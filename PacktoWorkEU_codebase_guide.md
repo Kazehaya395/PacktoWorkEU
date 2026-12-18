@@ -160,14 +160,20 @@ full-capture proof. Eligible full captures have a 32,000-character bound.
 
 `core/saved_details.py` owns reuse and capture-proof policy. Normal reuse requires
 an eligible saved description, matching integrity metadata and capture age under
-24 hours. Last-seen time does not renew capture freshness. Observed title or
+24 hours by default (configurable via `PACKTOWORKEU_REUSE_TTL_HOURS`, e.g. `168`
+for 7 days). Last-seen time does not renew capture freshness. Observed title or
 revision changes may require a new read.
 
 `scanning/detail_state.py` holds bounded run-local detail state. Listing cards,
 readable text, proven full descriptions and successfully persisted descriptions
 are distinct states. `core/job_identity.py` and `core/url_normalizer.py` support
 posting matching; `core/persistence.py` preserves provenance and protected manual
-data during upsert. `scanning/pipeline.py` performs ingestion.
+data during upsert. `scanning/pipeline.py` performs ingestion: `_ingest_output_csv()` flushes each
+500-row batch inside `BEGIN IMMEDIATE ... COMMIT`, rolls back before bounded
+retries on SQLite `locked`/`busy` errors, tracks intra-batch duplicates via
+`batch_identities`, waits up to 60s for `live.join()`, and reports the first
+failure's stage/error in `Final ingestion:`. `db/database.py` aligns
+`PRAGMA busy_timeout=30000` with `sqlite3.connect(..., timeout=30.0)`.
 
 ### Status model
 
@@ -182,7 +188,13 @@ description readability and sponsorship evidence must remain separate.
 Resume continues unfinished tasks from the saved campaign scope. Retry creates
 a new scan of eligible incomplete routes. Review displays supported unresolved
 description cases without launching collection. User edits to seed files must
-not silently change the scope of a resumed campaign.
+not silently change the scope of a resumed campaign. `application/scan_scope.py`
+walks the full resume chain (oldest ancestor to child, child overriding parent)
+in `retry_plan()` so settled parent targets keep their real outcome instead of
+reporting `No scan-log outcome was saved`. Healthy `partial` targets with no
+error, 100% readable observed JDs, and only `listing completeness unverified`
+are excluded from Retry via `_unverified_only_complete_jds()` while remaining
+`partial` in `scan_log` for closure safety.
 
 ## Browser and Assisted Ingestion
 
@@ -351,3 +363,11 @@ Recovery does not perform unbounded hostname-resolution calls.
 `--self-check-scan-control` validates subprocess startup, pause/resume, forced stop,
 descendant termination and preservation of a committed row using temporary data.
 The native payload self-check runs this validation in a separate process.
+
+## Recent updates (December 2026)
+
+- **Worker scaling (`scanning/common.py`)**: Manual High-Performance Mode (`turbo`) unlocks `browser = 2` on 4-core hosts with at least `5.5 GiB` available RAM at launch (stays `1` below that threshold).
+- **Browser queue waits (`scanning/career/career_scanner.py`)**: Sweep-2 waits with `max_wait_sec=None` no longer expire the `started` per-company execution budget while queued (cancel/Stop polling remains active every 1s). Default `DETAIL_SCAN_TIME_BUDGET_SEC` raised from `900` to `1200` and `MAX_DETAIL_SCAN_TOTAL` raised from `20000` to `45000`.
+- **SQLite WAL ingestion (`scanning/pipeline.py`, `db/database.py`)**: Fixed stale-snapshot `database is locked` failures via `BEGIN IMMEDIATE` 500-row batch flushes, rollback-and-retry, intra-batch deduplication, and `PRAGMA busy_timeout=30000`.
+- **Resume/Retry accuracy & reuse TTL (`application/scan_scope.py`, `core/saved_details.py`)**: Added resume-chain inheritance in `retry_plan()`, exact `budget_skipped > 0` reporting, exclusion of healthy 100%-readable `listing completeness unverified` targets from Retry, and `PACKTOWORKEU_REUSE_TTL_HOURS` override (default `24`).
+- **Italian job-listing seeds (`data/seeds/company_Career_seed.csv`, `tests/test_italian_new_portals.py`)**: Added 11 unique Italian recruitment portals under `# ----- ITALY (48) -----` (503 active rows total; `Adecco(Italy)` kept single/unduplicated). Offline checks run by default; live HTTP/HTML probes require `PACKTOWORKEU_LIVE_TESTS=1`.

@@ -602,7 +602,6 @@ def _ingest_output_csv(db_path, path: Path, run_id: str, source_subtype: str,
     if seen_fuzzy is None:
         seen_fuzzy = set()
     ingested = duplicates = 0
-    pending = 0
     start_offset = int(skip_box[0]) if skip_box else 0
     next_offset = start_offset
     # BUGFIX: save_company() was the ONLY writer of the `companies` table and
@@ -625,6 +624,79 @@ def _ingest_output_csv(db_path, path: Path, run_id: str, source_subtype: str,
     # both the stall and the data loss.
     events: list[tuple[str, str, str, str]] = []
     conn = db.get_connection(db_path)
+    batch: list[tuple[dict, str, bool]] = []
+    batch_identities: set = set()
+
+    def _is_lock_error(exc: Exception) -> bool:
+        msg = str(exc).casefold()
+        return 'locked' in msg or 'busy' in msg
+
+    def _flush_batch(items: list[tuple[dict, str, bool]]) -> tuple[int, int]:
+        # Acquire write lock up front with BEGIN IMMEDIATE so SQLite WAL never
+        # tries to upgrade a stale read snapshot (which fails immediately with
+        # SQLITE_BUSY and ignores busy_timeout, poisoning every subsequent row).
+        for _attempt in range(5):
+            b_ing = b_dup = 0
+            b_identities: list[str] = []
+            b_failures: list[tuple[dict, Exception]] = []
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                for b_job, b_identity, b_seen in items:
+                    try:
+                        persistence.upsert_job(conn, b_job, commit=False)
+                    except Exception as exc:
+                        if _is_lock_error(exc):
+                            raise
+                        b_failures.append((b_job, exc))
+                        continue
+                    b_identities.append(b_identity)
+                    if b_seen:
+                        b_dup += 1
+                    else:
+                        b_ing += 1
+                conn.commit()
+            except Exception as exc:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                if _attempt < 4 and _is_lock_error(exc):
+                    time.sleep(0.2 * (2 ** _attempt))
+                    continue
+                # Exhausted retries or fatal batch error: record per-row failures.
+                for b_job, _b_id, _b_seen in items:
+                    if failure_sink is not None:
+                        failure_sink.append({
+                            'url': b_job.get('url', ''),
+                            'error': f"{type(exc).__name__}: {exc}",
+                            'stage': 'persistence',
+                        })
+                    events.append((
+                        "error", "ingest", b_job.get("company", ""),
+                        f"Failed to ingest job {b_job.get('url')}: {type(exc).__name__}: {exc}"[:300],
+                    ))
+                logger.exception("Failed to commit batch of %d job(s)", len(items))
+                return 0, 0
+            seen_canonical.update(b_identities)
+            for b_job, exc in b_failures:
+                if failure_sink is not None:
+                    failure_sink.append({
+                        'url': b_job.get('url', ''),
+                        'error': f"{type(exc).__name__}: {exc}",
+                        'stage': 'persistence',
+                    })
+                logger.exception("Failed to upsert job %s", b_job.get("url"))
+                events.append((
+                    "error", "ingest", b_job.get("company", ""),
+                    f"Failed to ingest job {b_job.get('url')}: {type(exc).__name__}: {exc}"[:300],
+                ))
+            return b_ing, b_dup
+        return 0, 0
+
     try:
         fieldnames, body, next_offset = _read_csv_window(path, start_offset)
         if not fieldnames or not body:
@@ -677,7 +749,7 @@ def _ingest_output_csv(db_path, path: Path, run_id: str, source_subtype: str,
             if refresh_reader is not None:
                 job = refresh_reader.bind_revision(job['url'], job)
             identity = posting_identity(job['url'])
-            already_seen = identity in seen_canonical
+            already_seen = identity in seen_canonical or identity in batch_identities
             # Collect the company registry record the first time this run sees
             # it.  The write itself happens AFTER the job loop commits (see
             # below): save_company() commits internally, and calling it here
@@ -686,39 +758,43 @@ def _ingest_output_csv(db_path, path: Path, run_id: str, source_subtype: str,
             company_name = str(job.get("company") or "").strip()
             if company_name and company_name not in company_records:
                 company_records[company_name] = _company_record(row, job)
-            try:
-                persistence.upsert_job(conn, job, commit=False)
-            except Exception as exc:
-                if failure_sink is not None:
-                    failure_sink.append({'url':job.get('url',''),'error':str(exc),'stage':'persistence'})
-                logger.exception("Failed to upsert job %s", job.get("url"))
-                events.append((
-                    "error", "ingest", job.get("company", ""),
-                    f"Failed to ingest job {job.get('url')}"))
-                continue
-            seen_canonical.add(identity)
-            if already_seen:
-                duplicates += 1
-            else:
-                ingested += 1
-            pending += 1
-            if pending >= 500:
-                conn.commit()
-                pending = 0
-        if pending:
-            conn.commit()
+            batch_identities.add(identity)
+            batch.append((job, identity, already_seen))
+            if len(batch) >= 500:
+                _inc, _dup = _flush_batch(batch)
+                ingested += _inc
+                duplicates += _dup
+                batch.clear()
+                batch_identities.clear()
+        if batch:
+            _inc, _dup = _flush_batch(batch)
+            ingested += _inc
+            duplicates += _dup
+            batch.clear()
+            batch_identities.clear()
         # Company registry: written only now, with no open job transaction, so
         # save_company()'s internal commit cannot flush a partial job batch.
         # One row per distinct company per output file; a failure here must
         # never discard the jobs already committed above, so it is logged into
         # the event timeline instead of raised.
         for company_name, record in company_records.items():
-            try:
-                persistence.save_company(conn, record)
-            except Exception:
-                logger.exception("Failed to save company %s", company_name)
-                events.append(("warning", "ingest", company_name,
-                               "Company registry write failed"))
+            for _attempt in range(5):
+                try:
+                    persistence.save_company(conn, record)
+                    break
+                except Exception as exc:
+                    _msg = str(exc).casefold()
+                    if _attempt < 4 and ('locked' in _msg or 'busy' in _msg):
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                        time.sleep(0.2 * (2 ** _attempt))
+                        continue
+                    logger.exception("Failed to save company %s", company_name)
+                    events.append(("warning", "ingest", company_name,
+                                   "Company registry write failed"))
+                    break
     finally:
         conn.close()
     # The connection is closed, so this second writer no longer contends for
@@ -1460,7 +1536,9 @@ def run_scan(method: str = "full",
     except AttributeError:
         pass
     live.stop()
-    live.join(timeout=15)
+    live.join(timeout=60)
+    if live.is_alive():
+        logger.warning("Live ingester still running after 60s wait; proceeding with final ingestion")
     # Deliberately a *fresh* dedup set: the final pass re-reads every row once
     # so the summary counts match the previous bulk-only behaviour exactly
     # (rows already ingested live are simply upserted again, idempotently).
@@ -1543,7 +1621,11 @@ def run_scan(method: str = "full",
 
     summary['ingestion_failures'] = final_ingest_failures
     if final_ingest_failures:
-        phase_errors.append(f"Final ingestion: {len(final_ingest_failures)} accepted row(s) could not be saved; see scan events and ingestion_failures")
+        _sample = final_ingest_failures[0]
+        _sample_text = f"{_sample.get('stage', 'unknown')}: {str(_sample.get('error') or '')[:180]}"
+        phase_errors.append(
+            f"Final ingestion: {len(final_ingest_failures)} accepted row(s) could not be saved "
+            f"(first: {_sample_text}); see scan events and ingestion_failures")
 
     summary["repeat_scan"] = refresh_reader.summary()
     try:

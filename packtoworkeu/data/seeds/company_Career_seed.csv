@@ -245,7 +245,7 @@ PayPal,https://paypal.eightfold.ai/careers?start=0&pid=274923701412&sort_by=time
 #   company-wide Workday board since the acquisition,,,,,,,,,,,
 #   any more; the 2026-10-16 run ended it with RuntimeError 'seed page did not load'.,,,,,,,,,,,
 #   Retired to a comment rather than deleted: to cover these roles,,auto,0,direct_employer,Italy,seed_url,Retail/Discount,10,45,10,user-added sub-URL (344 jobs live); extractor fix H1 in this patch
-# ----- ITALY (37) -----,,auto,0,direct_employer,Italy,seed_url,Logistics/E-commerce,30,75,75,0
+# ----- ITALY (48) -----,,auto,0,direct_employer,Italy,seed_url,Logistics/E-commerce,30,75,75,0
 Action Italia Post,https://it.action.jobs/offerte-di-lavoro/negozio,auto,0,direct_employer,Italy,seed_url,Retail/Baby,5,35,10,Italy batch 2026-09-13 (Chicco/Prenatal)
 Amazon Italia,https://www.amazon.jobs/content/en/locations/italy,auto,0,direct_employer,Italy,seed_url,Hospitality/Travel catering,10,45,10,"Italy batch 2026-09-13 (150+ posizioni); seed v2 2026-09-13: PV board (landing was empty); seed v3 2026-09-14: public IntervieWEB board, 11 pages baristi/addetti (PV page is cross-origin iframe)"
 Artsana Group,https://www.artsana.com/hr-careers/,auto,0,direct_employer,Italy,job_location,Mobile Apps,75,90,25,Milan HQ; strong relocation package
@@ -283,6 +283,17 @@ Unieuro Negozi,https://unieurospa.com/people/lavora-con-noi/opportunita-in-negoz
 Unieuro Sede,https://unieurospa.com/people/lavora-con-noi/opportunita-in-sede/,auto,0,direct_employer,Italy,seed_url,Retail/HQ,10,50,30,Italy batch 2026-09-13
 Yamamay,https://corporate.yamamay.com/it/carriere/lavora-con-noi,auto,0,direct_employer,Italy,seed_url,Retail/Fashion,5,40,10,Italy batch 2026-09-13
 Pam Panorama,https://lavoraconnoi.gruppopam.it/negozi/regioni/lazio,auto,0,direct_employer,Italy,seed_url,Technology,70,90,55,Global website
+Gi Group Italia,https://www.gigroup.it/offerte-lavoro/,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Trovolavoro Italia (Search),https://offerte.trovolavoro.com/en/careers/jobs/search?uiid=12451367&temp=1#by-cand_search-degree_gt=1&cand_search-salary_gt=1&cand_search-career_gt=1&cand_search-percent_gt=1&cand_search-e_type_gt=1&order_by=default&,auto,0,recruiter,Italy,seed_url,Job Board/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added filtered search URL)
+Randstad Italia,https://www.randstad.it/offerte-lavoro/,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Umana (Secretariat - Rome),https://www.umana.it/per-le-persone/offerte-di-lavoro/segreteria/lazio/roma/,auto,0,recruiter,Italy,seed_url,Staffing/Secretariat,0,0,0,Italy batch 2026-12-17 (user-added; Secretariat)
+Umana (Tourism & Catering - Rome),https://www.umana.it/per-le-persone/offerte-di-lavoro/turismo-ristorazione/lazio/roma/,auto,0,recruiter,Italy,seed_url,Staffing/Tourism-Catering,0,0,0,Italy batch 2026-12-17 (user-added; Tourism - Catering)
+Openjobmetis,https://www.openjobmetis.it/it/candidati/offerte-di-lavoro,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Manpower Italia,https://www.manpower.it/it/trova-lavoro?page=1,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Synergie Italia,https://www.synergie-italia.it/candidato/offerte-di-lavoro,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Lavoropiù,https://www.lavoropiu.it/offerte-di-lavoro/?category=&city=&dst=10,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+During,https://portale.during.it/offerta-lavoro,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
+Archimede,https://portale.archimedespa.it/offerte-lavoro/,auto,0,recruiter,Italy,seed_url,Staffing/Recruitment,0,0,0,Italy batch 2026-12-17 (user-added direct listing)
 # ----- LITHUANIA (1) -----,,,,,,,,,,,
 Work in Lithuania,https://jobs.workinlithuania.com/?sort=-created_at,auto,0,recruiter,Lithuania,seed_url,Government/Relocation,85,90,35,national relocation portal
 # ----- NETHERLANDS (29) -----,,,,,,,,,,,

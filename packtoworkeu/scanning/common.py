@@ -174,7 +174,9 @@ def recommended_workers(kind: str = "browser", requested: int | None = None) -> 
         elif kind == "company":
             n = 2 if very_tight else (5 if turbo else 4)
         else:  # browser
-            n = 1  # one browser on the strict tier; reserve desktop headroom
+            # Allow an explicit manual High-Performance Mode tick to run 2
+            # Chromium sessions on 4-core hosts with at least 5.5 GiB free RAM.
+            n = 2 if (turbo and cpu >= 4 and raw_avail_gib >= 5.5) else 1
     else:
         # Capable machine (>4 cores and >8 GB RAM): reserve OS/desktop headroom
         # so background scans never cause UI/desktop lag.

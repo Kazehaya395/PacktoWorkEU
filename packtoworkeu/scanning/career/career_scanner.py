@@ -1649,7 +1649,7 @@ class ProductionScannerConfig:
     # 3 detail requests, 1,896 postings skipped, 1,523 s seed time). See
     # scanning/detail_state.py allowed()/_charge().
     DETAIL_SCAN_TIME_BUDGET_SEC = max(60, int(
-        os.environ.get("PACKTOWORKEU_DETAIL_BUDGET") or 900))
+        os.environ.get("PACKTOWORKEU_DETAIL_BUDGET") or 1200))
     MAIN_HEARTBEAT_SEC = 30             # main thread prints how many companies are still running
     MAX_STALL_SEC = 600             # abort ONLY when NO page-level ACTIVITY anywhere for 10 min
                                     # (queued companies waiting for a worker slot are NOT a hang)
@@ -1681,7 +1681,7 @@ class ProductionScannerConfig:
     MAX_DETAIL_SCAN_PER_COMPANY = max(1, int(
         os.environ.get("PACKTOWORKEU_DETAIL_PER_COMPANY") or 1500))
     MAX_DETAIL_SCAN_TOTAL = max(1, int(
-        os.environ.get("PACKTOWORKEU_DETAIL_TOTAL") or 20000))
+        os.environ.get("PACKTOWORKEU_DETAIL_TOTAL") or 45000))
     # FIX W2-6: the global cap above used to be 5000 and it was enforced with
     # a SILENT `break`.  Run 20261003T233023 exhausted it mid-crawl, so the 22
     # companies that happened to be scanned late (Celonis 221 rows, Bolt 214,
@@ -5670,7 +5670,7 @@ class CareerPortalScanner:
                     raise _BrowserBusy(
                         f"no free browser worker after {waited:.0f}s "
                         f"(cap {max_wait_sec:.0f}s); target deferred")
-                if started is not None:
+                if started is not None and max_wait_sec is not None:
                     budget = float(getattr(self.config, "MAX_COMPANY_TIME_SEC", 1800) or 1800)
                     if time.monotonic() - started > budget:
                         if required:

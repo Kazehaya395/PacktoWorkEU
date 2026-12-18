@@ -448,7 +448,9 @@ operation to finish or stop before starting another.
 A repeat scan revisits listings to find new and changed jobs. Confirmed active
 descriptions captured within the last 24 hours can be reused when observed job
 details have not changed. New, changed, stale or unread jobs need detail reads.
-A reused description keeps its original capture time.
+A reused description keeps its original capture time. To extend reuse across
+multi-day resumes or rescans (for example, 7 days), launch with
+`PACKTOWORKEU_REUSE_TTL_HOURS=168` (default: `24`).
 
 If you deliberately want new reads, expand **Advanced maintenance and diagnostics**
 and enable **Read saved descriptions again (next new run only)**. Confirm when
@@ -468,6 +470,11 @@ During work, follow **Active portal workers** and **Live scan output**. At the e
 read **Final description results** and the detailed outcomes. A partial result
 keeps useful saved jobs while telling you that collection or enrichment is incomplete.
 `Unknown` support is not an employer refusal; check the original ad when needed.
+On resumed campaigns, **Retry incomplete results** inherits settled outcomes
+from parent runs in the resume chain (labeled `[from <parent_run_id>]`) and
+excludes healthy `partial` portals whose observed JDs were 100% readable when
+their only note is `listing completeness unverified` (while keeping saved-job
+closure protection strict).
 
 ### Assisted collection and human verification
 
@@ -718,6 +725,17 @@ Clipboard content leaves the app if you paste/share it elsewhere. **Open website
 uses your external browser and that browser’s ordinary network/session behaviour.
 
 ---
+
+### Runtime tuning environment variables
+
+- `PACKTOWORKEU_REUSE_TTL_HOURS` (default `24`): hours a hash-proven saved JD may be reused on repeat scans/resumes (e.g. `168` for 7 days).
+- `PACKTOWORKEU_DETAIL_BUDGET` (default `1200`): per-company detail-phase time budget in seconds.
+- `PACKTOWORKEU_DETAIL_TOTAL` (default `45000`): global detail-request cap per career scan.
+- `PACKTOWORKEU_BROWSER_WAIT` (default `150`): main-pass/sweep-1 browser queue wait cap in seconds before deferring.
+- `PACKTOWORKEU_BROWSER_FALLBACK_WAIT` (default `120`): queue wait cap for optional browser detail fallbacks.
+- `PACKTOWORKEU_LIVE_TESTS=1`: enables opt-in live HTTP/HTML probes in `packtoworkeu/tests/test_italian_new_portals.py`.
+
+Enabling **High-Performance Mode** on a 4-core host allows `2` parallel headless Chromium sessions when at least `5.5 GiB` of RAM is free at scan start (below `5.5 GiB`, it stays at `1` to protect desktop stability).
 
 ## 🏗 Building From Source
 
@@ -1299,7 +1317,9 @@ Le scansioni successive ricontrollano gli elenchi per trovare offerte nuove o
 modificate. Le descrizioni confermate e attive, acquisite nelle ultime 24 ore,
 possono essere riutilizzate se i dettagli osservati non sono cambiati. Offerte nuove,
 modificate, datate o non lette richiedono nuove letture. Il riuso non rinnova la
-data di acquisizione originale.
+data di acquisizione originale. Per estendere il riuso su più giorni (ad esempio
+7 giorni su scansioni riprese o ripetute), avvia con
+`PACKTOWORKEU_REUSE_TTL_HOURS=168` (predefinito: `24`).
 
 Per richiedere nuove letture, espandi **Manutenzione e diagnostica avanzate** e
 attiva la rilettura delle descrizioni per la prossima nuova esecuzione. Conferma
@@ -1563,6 +1583,17 @@ automaticamente CV o note in un servizio IA. Se incolli altrove gli appunti,
 condividi quel testo. Apri sito web usa rete e sessione del browser esterno.
 
 ---
+
+### Variabili d'ambiente per la scansione
+
+- `PACKTOWORKEU_REUSE_TTL_HOURS` (predefinito `24`): ore di validità per il riuso delle JD salvate e verificate (es. `168` per 7 giorni).
+- `PACKTOWORKEU_DETAIL_BUDGET` (predefinito `1200`): limite secondi per la fase dettagli di ogni azienda.
+- `PACKTOWORKEU_DETAIL_TOTAL` (predefinito `45000`): tetto globale di richieste dettagli per scansione career.
+- `PACKTOWORKEU_BROWSER_WAIT` (predefinito `150`): attesa massima in coda browser (secondi) prima del rinvio.
+- `PACKTOWORKEU_BROWSER_FALLBACK_WAIT` (predefinito `120`): attesa massima per il fallback browser sui dettagli.
+- `PACKTOWORKEU_LIVE_TESTS=1`: abilita i test live HTTP/HTML in `packtoworkeu/tests/test_italian_new_portals.py`.
+
+Nelle macchine a 4 core con almeno `5,5 GiB` di RAM libera all'avvio, **Modalità ad alte prestazioni** abilita `2` sessioni Chromium parallele (sotto tale soglia resta a `1`).
 
 ## 🏗 Compilare dai Sorgenti
 

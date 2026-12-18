@@ -4,6 +4,7 @@ No uploaded-artifact imports, host sweeps, schema edits, verdict copies or netwo
 """
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -26,7 +27,21 @@ def saved_detail(conn, url, *, now=None, proofs=None):
     return _saved_row(row, url, now=now, proofs=proofs)
 
 
-def _saved_row(row, url, *, now=None, proofs=None, max_age_seconds=86400):
+def _default_max_age_seconds() -> int:
+    raw = os.environ.get("PACKTOWORKEU_REUSE_TTL_HOURS", "").strip()
+    if raw:
+        try:
+            hours = float(raw)
+            if hours > 0:
+                return int(hours * 3600)
+        except ValueError:
+            pass
+    return 86400
+
+
+def _saved_row(row, url, *, now=None, proofs=None, max_age_seconds=None):
+    if max_age_seconds is None:
+        max_age_seconds = _default_max_age_seconds()
     if row is None:
         return None
     row = dict(row)
@@ -45,7 +60,9 @@ def _saved_row(row, url, *, now=None, proofs=None, max_age_seconds=86400):
     return None
 
 
-def _validated_capture(row, marker, *, now=None, max_age_seconds=86400):
+def _validated_capture(row, marker, *, now=None, max_age_seconds=None):
+    if max_age_seconds is None:
+        max_age_seconds = _default_max_age_seconds()
     def last(name):
         values = re.findall(r'(?:^|;\s*)' + name + r'=([^;\s]+)', marker)
         return values[-1] if values else ''

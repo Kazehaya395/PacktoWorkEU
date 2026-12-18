@@ -21,7 +21,7 @@ def _configure_connection(conn, db_path=DB_PATH):
     # B3 fix: WAL allows concurrent readers but only one writer. Without a
     # busy_timeout, parallel scanners would fail with "database is locked"
     # the moment two threads tried to commit at the same time.
-    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA busy_timeout=30000")
     # Performance: NORMAL is safe with WAL; reduces fsync overhead.
     conn.execute("PRAGMA synchronous=NORMAL")
     # Performance: 8 MiB page cache (SQLite default is 2 MiB). The
